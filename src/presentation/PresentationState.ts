@@ -23,6 +23,13 @@ export class PresentationState {
   phone = 0;
   eyes = 0;
   cover = 0;
+  /** 안전지대 진입 순간 퍼지는 온기 파동 (1 → 0) */
+  sanctuaryWave = 0;
+  private wasSanctuary = false;
+  /** 눈인사 지나치기 성공 반짝임 (1 → 0) */
+  justPassPulse = 0;
+  /** 이어폰을 낀 채 뒤에서 다가오는 위협감 (0~1) */
+  rearThreat = 0;
   /** 번아웃 후 경과 시간 (-1 = 아님) */
   burnoutTime = -1;
   /** "모두 사라져 버려~" 순간 이동 직후 번지는 빛 (1 → 0) */
@@ -56,6 +63,10 @@ export class PresentationState {
     this.stutter += (snap.stutter - this.stutter) * k;
     this.awkward += (Math.min(1, snap.awkwardness / 10) - this.awkward) * k;
     this.sanctuary += ((s.sanctuary ? 1 : 0) - this.sanctuary) * (s.sanctuary ? 1 - Math.exp(-dt / 0.7) : slow);
+    if (!this.wasSanctuary && s.sanctuary) this.sanctuaryWave = 1;
+    this.wasSanctuary = s.sanctuary;
+    this.sanctuaryWave = Math.max(0, this.sanctuaryWave - dt / 0.9);
+    this.justPassPulse = Math.max(0, this.justPassPulse - dt / 0.6);
     this.earphones += ((p.earphones ? 1 : 0) - this.earphones) * (1 - Math.exp(-8 * dt));
     this.phone += ((p.phonePretend || s.phoneOpen ? 1 : 0) - this.phone) * (1 - Math.exp(-8 * dt));
     this.eyes += ((p.eyesClosed ? 1 : 0) - this.eyes) * (1 - Math.exp(-10 * dt));
@@ -64,6 +75,26 @@ export class PresentationState {
     this.trauma = Math.max(0, this.trauma - dt / Math.max(0.01, this.balance.ambush.shakeSec));
     this.beat = Math.max(0, this.beat - dt * 4);
     this.warp = Math.max(0, this.warp - dt / 1.4);
+
+    // 이어폰을 낀 채 뒤에서 다가오는 사람이 있으면 등 뒤 가장자리에 옅은 떨림
+    let rearTarget = 0;
+    if (p.earphones) {
+      const fxDir = Math.cos(p.facing);
+      const fyDir = Math.sin(p.facing);
+      for (const n of s.activeNpcs()) {
+        if (!n.profile.approaches || n.type === 'ally' || n.type === 'pet') continue;
+        if (n.state !== 'notice' && n.state !== 'approach' && n.notice < 0.25) continue;
+        const dx = n.pos.x - p.pos.x;
+        const dy = n.pos.y - p.pos.y;
+        const d = Math.hypot(dx, dy);
+        if (d < 0.01 || d > 5.5) continue;
+        const dot = (dx * fxDir + dy * fyDir) / d;
+        if (dot < -0.25) {
+          rearTarget = Math.max(rearTarget, (1 - d / 5.5) * Math.min(1, 0.4 + n.notice));
+        }
+      }
+    }
+    this.rearThreat += (rearTarget - this.rearThreat) * k;
 
     // 안전지대에서는 모든 왜곡이 풀린다
     if (this.sanctuary > 0.01) {
@@ -81,9 +112,9 @@ export class PresentationState {
         this.ambushes.push(e.stimulusId);
       } else if (e.type === 'sound') this.sounds.push(e);
       else if (e.type === 'warp') this.warp = 1;
+      else if (e.type === 'justPass') this.justPassPulse = 1;
     }
-    const burned = s.mode.kind === 'burnout';
-    this.burnoutTime = burned ? (this.burnoutTime < 0 ? 0 : this.burnoutTime + dt) : -1;
+    this.burnoutTime = s.mode.kind === 'burnout' ? s.mode.time : -1;
   }
 
   /** 오디오가 심박을 칠 때 호출 */

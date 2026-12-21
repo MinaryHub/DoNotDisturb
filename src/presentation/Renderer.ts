@@ -123,6 +123,12 @@ export class Renderer {
     for (const sc of this.scenes3d.values()) sc.resize(w, h, this.dpr);
   }
 
+  /** 화면 CSS 좌표를 바닥 월드 좌표로 바꾼다 (3D 시점에선 지면 평면과 교차) */
+  screenToWorld(screenX: number, screenY: number): Vec2 | null {
+    if (this.v3d && this.scene3d) return this.scene3d.unprojectGround(screenX, screenY);
+    return this.camera.toWorld(screenX, screenY);
+  }
+
   render(dt: number, s: GameSession, ps: PresentationState, st: Settings): void {
     const cam = this.camera;
     const pc = this.cfg.presentation;
@@ -441,20 +447,67 @@ export class Renderer {
     ctx.restore();
   }
 
-  /** 찾은 조용한 곳: 바닥에 은은한 잎 모양 표시 (아직 못 찾은 곳은 보이지 않는다) */
+  /** 찾은 조용한 곳: 낮은 햇살 줄기, 밤은 반딧불과 나뭇잎 그늘 (아직 못 찾은 곳은 보이지 않는다) */
   private drawQuietSpots(s: GameSession, time: number): void {
     const ctx = this.wctx;
+    const night = this.nightLevel(s);
     for (const q of this.cfg.quietSpots.spots) {
       if (!s.quietFound.has(q.id)) continue;
       const [x, y] = q.at;
       if (Math.abs(x - this.camera.x) > 40 || Math.abs(y - this.camera.y) > 28) continue;
-      const a = 0.25 + 0.1 * Math.sin(time * 1.5 + x);
-      ctx.strokeStyle = `rgba(127, 191, 106, ${a})`;
-      ctx.lineWidth = 0.06;
+      const r = q.radius * 0.9;
+      const pulse = 0.25 + 0.1 * Math.sin(time * 1.5 + x);
+      const g = ctx.createRadialGradient(x, y, 0.1, x, y, r);
+      if (night > 0.45) {
+        g.addColorStop(0, `rgba(180, 230, 150, ${0.18 + night * 0.08})`);
+        g.addColorStop(1, 'rgba(120, 190, 110, 0)');
+      } else {
+        g.addColorStop(0, `rgba(255, 240, 180, ${0.24 + pulse * 0.25})`);
+        g.addColorStop(1, 'rgba(255, 235, 165, 0)');
+      }
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+      if (night <= 0.45) {
+        // 비스듬히 내려오는 햇살 줄기
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (let i = -1; i <= 1; i++) {
+          const sx = x + i * 0.42;
+          const a = (0.07 + 0.03 * Math.sin(time * 1.1 + x + i)) * (1 - night);
+          ctx.fillStyle = `rgba(255, 244, 198, ${a})`;
+          ctx.beginPath();
+          ctx.moveTo(sx - 0.55, y - 1.35);
+          ctx.lineTo(sx - 0.25, y - 1.35);
+          ctx.lineTo(sx + 0.22, y + 0.45);
+          ctx.lineTo(sx - 0.08, y + 0.45);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      } else {
+        // 밤의 작은 반딧불 세 마리
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < 3; i++) {
+          const ang = time * 0.7 + i * 2.1 + x;
+          const fx = x + Math.cos(ang) * r * 0.52;
+          const fy = y + Math.sin(ang * 1.3) * r * 0.38;
+          const fa = 0.35 + 0.45 * (0.5 + 0.5 * Math.sin(time * 3.1 + i * 1.9 + y));
+          ctx.fillStyle = `rgba(218, 255, 158, ${fa})`;
+          ctx.beginPath();
+          ctx.arc(fx, fy, 0.09, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+      ctx.strokeStyle = `rgba(127, 191, 106, ${pulse})`;
+      ctx.lineWidth = 0.05;
       ctx.beginPath();
       ctx.arc(x, y, q.radius * 0.8, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.fillStyle = `rgba(127, 191, 106, ${a + 0.2})`;
+      ctx.fillStyle = `rgba(127, 191, 106, ${pulse + 0.22})`;
       ctx.beginPath();
       ctx.ellipse(x, y, 0.22, 0.12, -0.6, 0, Math.PI * 2);
       ctx.fill();
@@ -905,8 +958,21 @@ export class Renderer {
     const toMe = Math.atan2(s.player.pos.y - y, s.player.pos.x - x) - facing;
     const wrapped = Math.atan2(Math.sin(toMe), Math.cos(toMe));
     const headTurn = n.notice > 0.3 && n.state !== 'dialogue' ? Math.max(-1.1, Math.min(1.1, wrapped)) : walking ? 0 : Math.sin(ps.time * 0.35 + seed) * 0.6 * Math.max(0, Math.sin(ps.time * 0.13 + seed * 0.7));
+    // 다가오는 사람은 심리적으로 살짝 커 보인다
+    const loom = n.profile.approaches && n.type !== 'ally' && n.state !== 'dialogue' ? 1 + 0.07 * Math.min(1, n.notice) : 1;
+    // 눈인사 지나치기 타이밍: 금빛 고리
+    if (s.justPassTargetId === n.id) {
+      const k = 0.5 + 0.5 * Math.sin(ps.time * 10);
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 214, 90, ${0.65 + 0.35 * k})`;
+      ctx.lineWidth = 0.09;
+      ctx.beginPath();
+      ctx.arc(x, y, r * 2.1 + k * 0.2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
     drawPerson(ctx, x, y, look, {
-      r: r * this.peopleScale,
+      r: r * this.peopleScale * loom,
       facing,
       walkPhase: phase,
       walking,
@@ -934,6 +1000,24 @@ export class Renderer {
       ctx.textAlign = 'center';
       ctx.fillStyle = full ? '#ff8a6a' : `rgba(255, 240, 210, ${0.4 + n.notice * 0.6})`;
       ctx.fillText(full ? '!' : '?', x, y - r - 0.35 + bob);
+      ctx.restore();
+    }
+    if (s.justPassTargetId === n.id) {
+      ctx.save();
+      ctx.font = '700 0.42px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffe285';
+      ctx.fillText('[G] ✨', x, y - r - 0.95 + Math.sin(ps.time * 8) * 0.06);
+      ctx.restore();
+    } else if ((n.state === 'notice' || n.state === 'approach') && n.type !== 'ally' && n.notice > 0.35) {
+      const wKey = `npc.whisper.${(hashOf(n.id) % 3) + 1}`;
+      const wx = x + Math.sin(ps.time * 1.4 + seed) * 0.16;
+      const wy = y - r - 0.85 - ((ps.time * 0.35 + seed) % 0.4);
+      ctx.save();
+      ctx.font = '600 0.34px system-ui, "Malgun Gothic", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = `rgba(255, 224, 196, ${Math.min(0.7, (n.notice - 0.3) * 0.9)})`;
+      ctx.fillText(t(this.cfg.text, wKey), wx, wy);
       ctx.restore();
     }
     void s;
@@ -1022,6 +1106,33 @@ export class Renderer {
     ctx.arc(x, y, this.cfg.balance.personalSpace.radius, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
+    // 군중 방패(슬립스트림): 등 뒤의 청록색 보호 호
+    if (s.slipstreaming) {
+      ctx.strokeStyle = 'rgba(110, 225, 210, 0.72)';
+      ctx.lineWidth = 0.08;
+      ctx.beginPath();
+      ctx.arc(x, y, r * 1.95, p.facing + Math.PI * 0.55, p.facing + Math.PI * 1.45);
+      ctx.stroke();
+    }
+    // 환경 위장: 옅은 점선 고리
+    if (s.blending) {
+      ctx.strokeStyle = 'rgba(220, 232, 245, 0.6)';
+      ctx.lineWidth = 0.06;
+      ctx.setLineDash([0.16, 0.12]);
+      ctx.beginPath();
+      ctx.arc(x, y, r * 1.75, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    // 비 오는 날 걸을 때 발밑 물결 파문
+    if (s.raining && p.moving && this.outdoorAt(p.pos)) {
+      const k = (ps.time * 2.2) % 1;
+      ctx.strokeStyle = `rgba(210, 230, 255, ${(1 - k) * 0.5})`;
+      ctx.lineWidth = 0.03;
+      ctx.beginPath();
+      ctx.ellipse(x, y + 0.14, r * (0.6 + k * 1.4), r * (0.35 + k * 0.8), 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.fillStyle = 'rgba(0,0,0,0.2)';
     ctx.beginPath();
     ctx.ellipse(x, y + 0.2, r * 1.1 * (1 + sink * 0.4), r * 0.6, 0, 0, Math.PI * 2);
@@ -1056,11 +1167,23 @@ export class Renderer {
       mask: p.mask,
       earphones: p.earphones,
       coverFace: ps.cover > 0.3,
-      phoneHold: ps.phone,
+      phoneHold: s.fakeCallLeft > 0 ? 1 : ps.phone,
       hunch: Math.min(1, ps.stress * 0.9 + ps.danger * 0.4),
       tremble: st.shake ? ps.sweat : 0,
       faceless: false,
+      breakKind: s.breakKind,
     });
+    // 통화하는 척: 귀 옆에서 퍼지는 얇은 전파 호
+    if (s.fakeCallLeft > 0) {
+      for (let i = 0; i < 2; i++) {
+        const k = (ps.time * 1.8 + i * 0.5) % 1;
+        ctx.strokeStyle = `rgba(140, 210, 255, ${(1 - k) * 0.75})`;
+        ctx.lineWidth = 0.045;
+        ctx.beginPath();
+        ctx.arc(r * 0.3, -r * 0.45, 0.2 + k * 0.5, -Math.PI * 0.7, Math.PI * 0.1);
+        ctx.stroke();
+      }
+    }
     // 우산 (내 표정이 보이도록 반투명)
     if (s.raining && p.inventory.gear.includes('umbrella') && this.outdoorAt(p.pos)) drawUmbrella(ctx, 0, 0, r, p.facing, '#3b6fb6', 0.78);
     // 진땀
@@ -1189,6 +1312,7 @@ export class Renderer {
         seated: n.state === 'seated',
         ally: n.type === 'ally',
         running: n.speed > 2.6,
+        looming: n.profile.approaches && n.type !== 'ally' && n.state !== 'dialogue' ? Math.min(1, n.notice) : 0,
         // 나를 알아챈 사람은 고개를 나에게 (대화 중엔 몸이 이미 나를 본다)
         headTurn: n.notice > 0.3 && n.state !== 'dialogue' ? headToward(n.pos, n.facing, s.player.pos) : undefined,
         gesture: n.state === 'dialogue' && n.gesture === 'none' ? 'laugh' : n.gesture,
@@ -1228,13 +1352,14 @@ export class Renderer {
         kind: 'person',
         blush: ps.flush,
         sink: ps.burnoutTime >= 0 ? Math.min(1, ps.burnoutTime / 1.5) : 0,
-        phone: ps.phone > 0.4,
+        phone: ps.phone > 0.4 || s.fakeCallLeft > 0,
         bike: pl.biking,
         running: pl.running,
         tension: Math.min(1, ps.stress),
         tired: Math.min(1, ps.tired * 0.6 + ps.danger * 0.6 + ps.critical * 0.4),
         tremble: ps.sweat,
         relax: ps.sanctuary,
+        breakKind: s.breakKind,
       });
     }
     const buses: Bus3D[] = onGround
@@ -1245,7 +1370,56 @@ export class Renderer {
       .filter((it) => markers.has(it.id) && this.visible({ x: it.at[0], y: it.at[1] }) && Math.abs(it.at[0] - cam.x) < 45 && Math.abs(it.at[1] - cam.y) < 32)
       .map((it) => ({ x: it.at[0], y: it.at[1] }));
     const indoor = !onGround || !this.outdoorAt(pl.pos);
-    scene.render({ target: { x: cam.x, y: cam.y }, zoom: this.zoom3d, closeIn, people, focus: hidePlayer ? null : pl.pos, time: ps.time, night, indoor, buses, beacons, dt });
+    // 선택적 색채(Selective Color): 내 안식처가 되는 사람·고양이·조용한 곳은 색을 남긴다
+    const selectivePoints: Vec2[] = [];
+    if (!hidePlayer) selectivePoints.push({ x: pl.pos.x, y: pl.pos.y });
+    let nearAlly: Vec2 | null = null;
+    let nearAllyD = 20;
+    for (const n of s.activeNpcs()) {
+      if ((n.type !== 'ally' && n.type !== 'pet') || !this.visible(n.pos)) continue;
+      const d = Math.hypot(n.pos.x - pl.pos.x, n.pos.y - pl.pos.y);
+      if (d < nearAllyD) {
+        nearAllyD = d;
+        nearAlly = { x: n.pos.x, y: n.pos.y };
+      }
+    }
+    if (nearAlly) selectivePoints.push(nearAlly);
+    let nearSpot: Vec2 | null = null;
+    let nearSpotD = 20;
+    for (const q of this.cfg.quietSpots.spots) {
+      if (!s.quietFound.has(q.id)) continue;
+      const d = Math.hypot(q.at[0] - pl.pos.x, q.at[1] - pl.pos.y);
+      if (d < nearSpotD) {
+        nearSpotD = d;
+        nearSpot = { x: q.at[0], y: q.at[1] };
+      }
+    }
+    if (nearSpot) selectivePoints.push(nearSpot);
+    scene.render({
+      target: { x: cam.x, y: cam.y },
+      zoom: this.zoom3d,
+      closeIn,
+      people,
+      focus: hidePlayer ? null : pl.pos,
+      time: ps.time,
+      night,
+      indoor,
+      buses,
+      beacons,
+      dt,
+      minutes: s.clock.minutes,
+      raining: rainHere,
+      sanctuary: ps.sanctuary,
+      tired: ps.tired,
+      danger: ps.danger,
+      critical: ps.critical,
+      migraine: ps.migraine,
+      distortion: st.distortion,
+      chromatic: st.chromatic,
+      softGlow: st.softGlow,
+      flash: st.flash,
+      selectivePoints,
+    });
 
     // 3D 장면을 월드 캔버스로 (흔들림만 더한다). 이후 합성·심리 오버레이는 2D와 같다
     const ctx = this.wctx;
@@ -1422,16 +1596,17 @@ export class Renderer {
     }
   }
 
-  /** 소리의 시각 대체 표시: 발소리·말소리 파동. 이어폰을 끼면 보이지 않는다 (후방 접근 감지 불가) */
+  /** 소리의 시각 대체 표시: 발소리·말소리 파동. 이어폰을 끼면 보이지 않는다 ('한쪽 이어폰' 기술이 있으면 계속 보인다) */
   private updateRings(s: GameSession, ps: PresentationState, st: Settings, dt: number): void {
     const ctx = this.wctx;
     const p = s.player.pos;
+    const canHear = ps.earphones < 0.5 || s.perkAdd('oneEarRing') > 0;
     this.ringTimer -= dt;
     if (this.ringTimer <= 0 && st.visualCues && this.cfg.presentation.fx.soundRings) {
       this.ringTimer = 0.45;
       for (const n of s.activeNpcs()) {
         if (Math.hypot(n.pos.x - p.x, n.pos.y - p.y) > 14) continue;
-        if (n.speed > 0.1 && ps.earphones < 0.5) this.rings.push({ x: n.pos.x, y: n.pos.y, age: 0, life: 0.9, radius: n.pursuing ? 1.6 : 1, color: n.pursuing ? '255,150,120' : '230,230,240' });
+        if (n.speed > 0.1 && canHear) this.rings.push({ x: n.pos.x, y: n.pos.y, age: 0, life: 0.9, radius: n.pursuing ? 1.6 : 1, color: n.pursuing ? '255,150,120' : '230,230,240' });
         if (n.state === 'dialogue' && s.mode.kind !== 'dialogue') this.rings.push({ x: n.pos.x, y: n.pos.y, age: 0, life: 1, radius: 1.3, color: '255,220,160' });
       }
       if (s.phone.ringing) this.rings.push({ x: p.x, y: p.y, age: 0, life: 0.6, radius: 1.2, color: '160,210,255' });
@@ -1463,17 +1638,33 @@ export class Renderer {
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, W, H);
 
+    // Danger: 진행 방향으로 공간이 늘어난다 (복도가 길어 보이는 원근 왜곡)
+    const stretch = this.cfg.presentation.camera.dangerStretch * (ps.danger + ps.critical * 0.5) * dist;
+    const md = s.player.moveDir;
+    if (md) this.stretchAxis = lerpAngle(this.stretchAxis, Math.atan2(md.y, md.x), 0.05);
+    const pp = this.camera.toScreen(s.player.pos);
+
+    // 3D 시점에선 Scene3D의 단일 패스 WebGL 셰이더가 채도·색수차·부드러운 빛·비네팅·그레인을 처리한다
+    if (this.v3d) {
+      ctx.save();
+      if (stretch > 0.002) {
+        ctx.translate(pp.x * this.dpr, pp.y * this.dpr);
+        ctx.rotate(this.stretchAxis);
+        ctx.scale(1 + stretch, 1 - stretch * 0.3);
+        ctx.rotate(-this.stretchAxis);
+        ctx.translate(-pp.x * this.dpr, -pp.y * this.dpr);
+      }
+      ctx.drawImage(this.world, 0, 0);
+      ctx.restore();
+      return;
+    }
+
     const sat = Math.max(0.15, 1 - ps.tired * fx.tiredDesaturation - ps.danger * 0.2 - ps.critical * 0.25 + ps.sanctuary * 0.1);
     const blur = st.chromatic ? ps.migraine * fx.migraineBlurPx * dist : 0;
     const sepia = ps.sanctuary * fx.homeAmber;
     const bright = 1 + ps.migraine * 0.15 * dist - ps.critical * 0.12 + ps.sanctuary * 0.03;
     const filter = `saturate(${sat.toFixed(3)}) sepia(${sepia.toFixed(3)}) brightness(${bright.toFixed(3)})${blur > 0.05 ? ` blur(${(blur * this.dpr).toFixed(2)}px)` : ''}`;
 
-    // Danger: 진행 방향으로 공간이 늘어난다 (복도가 길어 보이는 원근 왜곡)
-    const stretch = this.cfg.presentation.camera.dangerStretch * (ps.danger + ps.critical * 0.5) * dist;
-    const md = s.player.moveDir;
-    if (md) this.stretchAxis = lerpAngle(this.stretchAxis, Math.atan2(md.y, md.x), 0.05);
-    const pp = this.camera.toScreen(s.player.pos);
     ctx.save();
     if (stretch > 0.002) {
       ctx.translate(pp.x * this.dpr, pp.y * this.dpr);
@@ -1487,6 +1678,32 @@ export class Renderer {
     ctx.drawImage(this.world, 0, 0);
     ctx.filter = 'none';
     if (soft) this.softGlow(soft, W, H);
+    // 2D 선택적 색채: 세상이 회색으로 빠져도 나·아군·고양이·조용한 곳은 온기를 남긴다
+    if (sat < 0.85) {
+      const warmA = Math.min(0.45, (0.85 - sat) * 0.65);
+      const pts: { x: number; y: number; r: number }[] = [{ x: pp.x * this.dpr, y: pp.y * this.dpr, r: 95 * this.dpr }];
+      for (const n of s.activeNpcs()) {
+        if ((n.type !== 'ally' && n.type !== 'pet') || !this.visible(n.pos)) continue;
+        const sp = this.camera.toScreen(n.pos);
+        pts.push({ x: sp.x * this.dpr, y: sp.y * this.dpr, r: 80 * this.dpr });
+      }
+      for (const q of this.cfg.quietSpots.spots) {
+        if (!s.quietFound.has(q.id)) continue;
+        const sp = this.camera.toScreen({ x: q.at[0], y: q.at[1] });
+        if (sp.x < -80 || sp.x > this.camera.viewW + 80 || sp.y < -80 || sp.y > this.camera.viewH + 80) continue;
+        pts.push({ x: sp.x * this.dpr, y: sp.y * this.dpr, r: 85 * this.dpr });
+      }
+      ctx.save();
+      ctx.globalCompositeOperation = 'soft-light';
+      for (const pt of pts) {
+        const g = ctx.createRadialGradient(pt.x, pt.y, 4, pt.x, pt.y, pt.r);
+        g.addColorStop(0, `rgba(255, 224, 155, ${warmA})`);
+        g.addColorStop(1, 'rgba(255, 224, 155, 0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(pt.x - pt.r, pt.y - pt.r, pt.r * 2, pt.r * 2);
+      }
+      ctx.restore();
+    }
     // 편두통: 색수차(겹쳐 보임)와 번지는 빛
     if (st.chromatic && ps.migraine > 0.04) {
       const off = fx.chromaticPx * ps.migraine * dist * this.dpr * (1 + 0.3 * Math.sin(ps.time * 5));
@@ -1674,6 +1891,51 @@ export class Renderer {
     if (ps.eyes > 0.01) {
       ctx.fillStyle = `rgba(4, 4, 8, ${ps.eyes * 0.96})`;
       ctx.fillRect(0, 0, W, H);
+    }
+
+    // 안전지대 진입 파동: 내 발밑에서 퍼지는 온기 고리
+    if (ps.sanctuaryWave > 0.01) {
+      const k = 1 - ps.sanctuaryWave;
+      const rr = (0.4 + k * Math.max(W, H) * 0.65);
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 206, 128, ${ps.sanctuaryWave * 0.5})`;
+      ctx.lineWidth = Math.max(2, 18 * d * ps.sanctuaryWave);
+      ctx.beginPath();
+      ctx.arc(cx, cy, rr, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 이어폰 착용: 화면 가장자리의 차분하고 먹먹한 청보라 테두리
+    if (ps.earphones > 0.05) {
+      const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.36, W / 2, H / 2, Math.hypot(W, H) * 0.56);
+      g.addColorStop(0, 'rgba(60, 52, 92, 0)');
+      g.addColorStop(1, `rgba(68, 58, 118, ${ps.earphones * 0.28})`);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    // 이어폰을 낀 채 뒤에서 다가오는 위협감: 등 뒤 방향 가장자리의 어두운 떨림
+    if (ps.rearThreat > 0.05) {
+      const bx = cx - Math.cos(s.player.facing) * Math.min(W, H) * 0.42;
+      const by = cy - Math.sin(s.player.facing) * Math.min(W, H) * 0.42;
+      const pulse = 0.75 + 0.25 * Math.sin(ps.time * 12);
+      const r = Math.min(W, H) * 0.46;
+      const g = ctx.createRadialGradient(bx, by, 10, bx, by, r);
+      g.addColorStop(0, `rgba(25, 10, 22, ${ps.rearThreat * 0.52 * pulse})`);
+      g.addColorStop(1, 'rgba(25, 10, 22, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    // 눈인사 지나치기 성공: 화면 가장자리 금빛 반짝임
+    if (ps.justPassPulse > 0.01) {
+      const a = st.flash ? ps.justPassPulse * 0.5 : ps.justPassPulse * 0.22;
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 224, 128, ${a})`;
+      ctx.lineWidth = Math.max(4, 24 * d * ps.justPassPulse);
+      ctx.strokeRect(0, 0, W, H);
+      ctx.restore();
     }
 
     // 번아웃: 시야 암전

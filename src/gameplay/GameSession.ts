@@ -1,7 +1,7 @@
 import type { GameConfig } from '../core/config';
 import { simConfigOf } from '../core/config';
 import type { ConsumableDef, RecoveryEffects, DayDef, FavorDef, PerkEffects, HappeningDef, InteractableDef, NpcProfile, PortalDef, SafeDef } from '../core/configSchemas';
-import { DialogueBattle, replies, type Reply } from '../sim/DialogueBattle';
+import { DialogueBattle, replies, type DialogueStance, type ExcuseId, type Reply } from '../sim/DialogueBattle';
 import { GameClock, formatTime, nightRecovery, parseTime, salaryOf, settleDay, type Breakdown, type SettlementLine } from '../sim/DayCycle';
 import type { DayReport } from '../sim/DayReport';
 import { NO_MODIFIERS, type ChannelModifiers } from '../sim/EnergyModel';
@@ -59,6 +59,22 @@ export interface Controls {
   leave: boolean;
   /** 미니게임·휴식 그만두기 (Esc) */
   cancel: boolean;
+  /** 능동 스텔스: 눈인사 지나치기(Just-Pass) */
+  justPass: boolean;
+  /** 능동 스텔스: 통화하는 척 위장 */
+  fakeCall: boolean;
+  /** 대화 태도 전환 */
+  stance: DialogueStance | null;
+  /** 대화 핑계 탈출 카드 */
+  excuse: ExcuseId | null;
+  /** 업무: 단톡방 무음 토글 */
+  workMute: boolean;
+  /** 업무: 클릭한 특정 알림 id */
+  workPingId: number | null;
+  /** 발화: 미리 연습한 호흡 쉼표 사용 */
+  speechBreath: boolean;
+  /** 하루 시작: 아침 준비 항목 토글 */
+  morningPrep: string | null;
 }
 
 export const NO_CONTROLS: Controls = {
@@ -90,6 +106,14 @@ export const NO_CONTROLS: Controls = {
   retry: false,
   leave: false,
   cancel: false,
+  justPass: false,
+  fakeCall: false,
+  stance: null,
+  excuse: null,
+  workMute: false,
+  workPingId: null,
+  speechBreath: false,
+  morningPrep: null,
 };
 
 export interface PlayerState {
@@ -157,7 +181,9 @@ export type FxEvent =
   | { type: 'toast'; key: string; vars?: Record<string, string | number> }
   | { type: 'rumble' }
   /** 집으로 순간 이동 (화면이 하얗게 번쩍) */
-  | { type: 'warp' };
+  | { type: 'warp' }
+  /** 눈인사로 자연스럽게 지나침 (금빛 펄스) */
+  | { type: 'justPass' };
 
 export interface SaveState {
   dayIndex: number;
@@ -185,6 +211,8 @@ export interface SaveState {
   /** 얻은 작은 승리, 한 주 동안 센 이벤트 */
   achievements?: string[];
   weekEvents?: Record<string, number>;
+  /** 사람마다 이미 쓴 핑계 탈출 카드 */
+  usedExcuses?: Record<string, string[]>;
 }
 
 const INTERACT_RANGE_EXTRA = 0.2;
@@ -310,6 +338,24 @@ export class GameSession {
   private stareTimers = new Map<string, number>();
   private wasPursuing = new Set<string>();
   private lastTier = '';
+  /** 능동 사회적 스텔스 상태 */
+  justPassCd = 0;
+  justPassTargetId: string | null = null;
+  fakeCallLeft = 0;
+  fakeCallCd = 0;
+  private readonly fakeCallUsedAreas = new Set<string>();
+  blending = false;
+  slipstreaming = false;
+  /** 아침 준비 선택 (최대 2개) */
+  readonly morningPreps = new Set<string>();
+  readonly morningPrepMax = 2;
+  private speechBreathCharges = 0;
+  /** 사람마다 이미 쓴 핑계 탈출 카드 */
+  readonly usedExcuses = new Map<string, Set<ExcuseId>>();
+  /** 관계 보상 (하루 한 번) */
+  private seoyunShieldUsed = false;
+  private baristaTreatUsed = false;
+  private neighborTipGiven = false;
 
   constructor(
     readonly cfg: GameConfig,
@@ -343,6 +389,9 @@ export class GameSession {
       for (const k of save.perks ?? []) this.perks.add(k);
       for (const a of save.achievements ?? []) this.achieved.add(a);
       this.weekEvents = { ...(save.weekEvents ?? {}) };
+      for (const [person, list] of Object.entries(save.usedExcuses ?? {})) {
+        this.usedExcuses.set(person, new Set(list as ExcuseId[]));
+      }
       this.weekCondition = this.cfg.weekConditions.list.find((w) => w.id === save.weekCondition) ?? null;
     }
     // 새 캠페인: 이번 주의 조건을 뽑는다 (씨앗이 있을 때만, 휴가 모드는 없음)
@@ -396,7 +445,9 @@ export class GameSession {
   }
 
   saveState(): SaveState {
-    return { dayIndex: this.dayIndex, life: this.dayStart.life, nextMax: this.dayStart.max, reports: this.reports, gear: [...this.ownedGear], practiced: this.practiced, story: this.dayStart.story, leaveUsed: this.dayStart.leaveUsed, reputation: this.dayStart.reputation, quiet: [...this.quietFound], perks: [...this.perks], difficulty: this.difficulty.id, weekCondition: this.weekCondition?.id, achievements: [...this.dayStart.achieved], weekEvents: { ...this.dayStart.weekEvents } };
+    const usedExcuses: Record<string, string[]> = {};
+    for (const [k, s] of this.usedExcuses) if (s.size) usedExcuses[k] = [...s];
+    return { dayIndex: this.dayIndex, life: this.dayStart.life, nextMax: this.dayStart.max, reports: this.reports, gear: [...this.ownedGear], practiced: this.practiced, story: this.dayStart.story, leaveUsed: this.dayStart.leaveUsed, reputation: this.dayStart.reputation, quiet: [...this.quietFound], perks: [...this.perks], difficulty: this.difficulty.id, weekCondition: this.weekCondition?.id, achievements: [...this.dayStart.achieved], weekEvents: { ...this.dayStart.weekEvents }, usedExcuses };
   }
 
   // ───────────────────────── 하루 시작·재시작 ─────────────────────────
@@ -412,6 +463,18 @@ export class GameSession {
     this.happenings = composed.happenings;
     this.applyWeekCondition();
     this.quietToday = 0;
+    this.justPassCd = 0;
+    this.justPassTargetId = null;
+    this.fakeCallLeft = 0;
+    this.fakeCallCd = 0;
+    this.fakeCallUsedAreas.clear();
+    this.blending = false;
+    this.slipstreaming = false;
+    this.morningPreps.clear();
+    this.speechBreathCharges = 0;
+    this.seoyunShieldUsed = false;
+    this.baristaTreatUsed = false;
+    this.neighborTipGiven = false;
     this.offerFavors();
     this.sim.life.clearLedger();
     this.ledgerSeen = 0;
@@ -612,7 +675,7 @@ export class GameSession {
     this.quietSpotId = spot?.id ?? null;
     this.quietHere = null;
     if (!spot || this.gazeCount() > 0) return;
-    this.quietTimer += dt;
+    this.quietTimer += dt * (this.perkAdd('alleySpeedBonus') > 0 ? 2 : 1);
     if (!this.quietFound.has(spot.id)) {
       if (this.quietTimer < qc.discoverSec) return;
       this.quietFound.add(spot.id);
@@ -744,8 +807,13 @@ export class GameSession {
     switch (this.mode.kind) {
       case 'dayIntro':
         if (c.leave) this.takeLeave();
+        if (c.morningPrep && !this.vacation) {
+          if (this.morningPreps.has(c.morningPrep)) this.morningPreps.delete(c.morningPrep);
+          else if (this.morningPreps.size < this.morningPrepMax) this.morningPreps.add(c.morningPrep);
+        }
         if (c.confirm) {
           this.mode = { kind: 'free' };
+          this.applyMorningPreps();
           this.gameEvent(`dayStart:${this.day.id}`);
           // 월급날: 아침에 급여가 들어온다. 토요일 월세를 남겨 두고 한 주 동안 나눠 써야 한다
           if (this.day.flags.payday && !this.vacation) {
@@ -790,14 +858,22 @@ export class GameSession {
           this.startDay(0);
         }
         return;
-      case 'burnout':
-        // 에너지 0: 흐물흐물 주저앉은 뒤, 집에서 다시 일어난다
+      case 'burnout': {
+        // 에너지 0: 흐물흐물 주저앉은 뒤, 집에서 다시 일어난다 (추가 입력 시 페이드 즉시 완료)
         this.mode.time += dt;
-        if ((c.confirm || c.retry) && this.mode.time > 2) this.respawnHome();
+        const readyAt = this.cfg.presentation.fx.burnoutFadeSec * 0.8;
+        if (c.confirm || c.retry) {
+          if (this.mode.time >= readyAt) this.respawnHome();
+          else this.mode.time = this.cfg.presentation.fx.burnoutFadeSec;
+        }
         return;
+      }
       case 'collapse':
         this.mode.time += dt;
-        if (c.retry && this.mode.time > 1) this.retryDay();
+        if (c.retry) {
+          if (this.mode.time >= 0.35) this.retryDay();
+          else this.mode.time = 0.35;
+        }
         return;
     }
 
@@ -895,6 +971,8 @@ export class GameSession {
     let speed = p.running ? this.cfg.player.runSpeed : this.cfg.player.walkSpeed;
     if (p.biking) speed *= this.cfg.balance.bike.speedMultiplier;
     speed *= this.perkMul('walkScale');
+    const alleyBonus = this.perkAdd('alleySpeedBonus');
+    if (alleyBonus > 0 && this.area?.kind === 'outdoor' && /alley|park|stream|plaza/i.test(this.area.id)) speed *= 1 + alleyBonus;
     if (p.phonePretend) speed *= sk.phonePretend.moveMultiplier;
     if (p.cover) speed *= sk.coverCheeks.moveMultiplier;
     if (p.eyesClosed) speed *= sk.closeEyes.moveMultiplier;
@@ -922,6 +1000,129 @@ export class GameSession {
     const migraine = this.sim.somatic.intensity('migraine');
     if (migraine > 0.2) target += Math.sin(this.sim.snapshot().time * 3.1) * migraine * 0.35;
     p.facing = target;
+  }
+
+  /** 현재 휴식 중인 아이템 종류 (2D/3D 회복 포즈용) */
+  get breakKind(): 'drink' | 'eat' | 'book' | 'fidget' | null {
+    const id = this.itemBreak?.id;
+    if (!id) return null;
+    if (id === 'book') return 'book';
+    if (id === 'fidget' || id === 'handCream') return 'fidget';
+    if (id === 'coffee' || id === 'herbalTea' || id === 'coldDrink' || id === 'water' || id === 'energyShot') return 'drink';
+    return 'eat';
+  }
+
+  private applyMorningPreps(): void {
+    if (this.morningPreps.has('mirror')) {
+      this.rehearsed = true;
+      this.speechBreathCharges = 2;
+    }
+    if (this.morningPreps.has('coffee') && this.bagCount() < this.cfg.items.bagMax) {
+      this.addItem('coffee');
+    }
+    if (this.morningPreps.has('cat')) {
+      this.sim.energy.recover(5);
+      this.sim.energy.calm(20);
+      this.buffs.soothe = { perSec: Math.max(this.buffs.soothe.perSec, 0.6), left: Math.max(this.buffs.soothe.left, 90) };
+    }
+    if (this.morningPreps.has('early')) {
+      this.clock.minutes = Math.max(0, this.clock.minutes - 15);
+    }
+  }
+
+  /** 능동 사회적 스텔스: 눈인사 지나치기(Just-Pass), 통화하는 척 위장, 환경 위장 */
+  private updateStealth(dt: number, c: Controls): void {
+    const st = this.cfg.balance.stealth;
+    const cdScale = this.perkMul('fakeCallCooldownScale');
+    this.justPassCd = Math.max(0, this.justPassCd - dt);
+    this.fakeCallCd = Math.max(0, this.fakeCallCd - dt);
+    const p = this.player;
+
+    if (this.fakeCallLeft > 0) {
+      this.fakeCallLeft = Math.max(0, this.fakeCallLeft - dt);
+      if (this.phone.ringing) {
+        // 통화하는 척하다 진짜 전화가 울려 들킨다
+        this.fakeCallLeft = 0;
+        this.fakeCallCd = st.fakeCallCooldownSec * cdScale;
+        this.sim.energy.addMood('panic', st.fakeCallRepeatPanic);
+        this.sim.somatic.maxOut('flush');
+        this.toast('stealth.fakeCall.bustedRing');
+      }
+    }
+
+    // 환경 위장: 가게/게시판/서점/창가 앞에서 멈춰 서 있으면 자연스럽게 묻힌다
+    this.blending = false;
+    if (!p.moving && !p.biking && !p.lockedSafe && this.mode.kind === 'free') {
+      for (const it of this.world.interactables) {
+        if (it.kind === 'bed' || it.kind === 'doorLock' || it.kind === 'seat') continue;
+        if (dist(p.pos, { x: it.at[0], y: it.at[1] }) <= st.blendRange) {
+          this.blending = true;
+          break;
+        }
+      }
+    }
+
+    // 눈인사 지나치기(Just-Pass) 가능 대상 탐색
+    let target: Npc | null = null;
+    let bestD = st.justPassRange;
+    if (this.justPassCd <= 0 && !p.lockedSafe && !p.biking) {
+      for (const n of this.activeNpcs()) {
+        if (!n.profile.approaches || n.type === 'ally' || n.type === 'pet' || n.state === 'dialogue' || n.state === 'seated') continue;
+        const d = dist(n.pos, p.pos);
+        if (d > bestD || d <= 1.0) continue;
+        if (n.notice >= st.justPassMinNotice || n.state === 'notice' || n.state === 'approach') {
+          bestD = d;
+          target = n;
+        }
+      }
+    }
+    this.justPassTargetId = target?.id ?? null;
+
+    if (c.justPass && !p.lockedSafe && !p.biking) {
+      if (target) {
+        target.endDialogue(target.profile.cooldownSec * 0.65);
+        this.justPassCd = st.justPassCooldownSec * cdScale;
+        this.justPassTargetId = null;
+        this.sim.energy.calm(st.justPassCalm + this.perkAdd('parryCalmBonus'));
+        this.sim.report.smalltalkAvoided++;
+        this.fx.push({ type: 'sound', id: 'chime' });
+        this.fx.push({ type: 'justPass' });
+        this.toast('stealth.justPass.ok');
+        this.gameEvent('stealth:justPass');
+      } else {
+        const nearby = this.activeNpcs().find((n) => n.profile.approaches && n.type !== 'ally' && n.type !== 'pet' && n.notice > 0.2 && dist(n.pos, p.pos) <= st.justPassRange);
+        if (nearby) {
+          this.justPassCd = st.justPassCooldownSec * 0.5 * cdScale;
+          this.sim.energy.addMood('panic', st.justPassFailPanic);
+          this.sim.somatic.trigger('flush', 0.35, this.flushScale());
+          this.toast('stealth.justPass.fail');
+        }
+      }
+    }
+
+    if (c.fakeCall && !p.lockedSafe && !p.biking && this.fakeCallLeft <= 0) {
+      if (this.fakeCallCd > 0) {
+        this.toast('stealth.cooldown', { sec: Math.ceil(this.fakeCallCd) });
+        return;
+      }
+      const areaKey = this.area?.id ?? 'outdoor';
+      if (this.fakeCallUsedAreas.has(areaKey)) {
+        this.fakeCallCd = st.fakeCallCooldownSec * 0.5 * cdScale;
+        this.sim.energy.addMood('panic', st.fakeCallRepeatPanic);
+        this.sim.somatic.trigger('flush', 0.6, this.flushScale());
+        this.toast('stealth.fakeCall.bustedRepeat');
+        return;
+      }
+      this.fakeCallUsedAreas.add(areaKey);
+      this.fakeCallLeft = st.fakeCallDurationSec;
+      this.fakeCallCd = st.fakeCallCooldownSec * cdScale;
+      for (const n of this.activeNpcs()) {
+        if (n.type !== 'boss' && n.type !== 'ally' && n.type !== 'pet') n.loseTrack();
+      }
+      this.fx.push({ type: 'sound', id: 'fakeCall' });
+      this.toast('stealth.fakeCall.start', { sec: Math.round(st.fakeCallDurationSec) });
+      this.gameEvent('stealth:fakeCall');
+    }
   }
 
   // ───────────────────────── 모드별 ─────────────────────────
@@ -1041,6 +1242,7 @@ export class GameSession {
       return;
     }
     this.updateQte(dt, c);
+    this.updateStealth(dt, c);
 
     // 세이프 존 (화장실 칸·피팅룸)
     const safe = safeAt(this.world, p.pos);
@@ -1232,7 +1434,7 @@ export class GameSession {
       case 'desk':
         if (this.objectiveAvailable('done:work') && this.day.work) {
           const w = this.day.work;
-          this.mode = { kind: 'work', game: new WorkGame(w.tasks, w.focusPerSec, w.pingEverySec, w.pingTimeoutSec, () => this.rng()), idle: 0, ledgerFrom: this.sim.life.ledger.length };
+          this.mode = { kind: 'work', game: new WorkGame(w.tasks, w.focusPerSec, w.pingEverySec, w.pingTimeoutSec, () => this.rng(), this.perkMul('flowRateScale')), idle: 0, ledgerFrom: this.sim.life.ledger.length };
         } else this.toast('interact.bed.notYet');
         break;
       case 'speech': {
@@ -1520,6 +1722,12 @@ export class GameSession {
     if (entry.life) this.sim.life.apply(entry.life, 'shop');
     this.addItem(entry.item);
     this.orderAt(m.shopId);
+    if (m.shopId === 'cafe' && !this.baristaTreatUsed && (this.reputation.get('barista') >= 60 || (this.story.get('cafe') ?? 0) >= 2)) {
+      this.baristaTreatUsed = true;
+      this.sim.energy.recover(6);
+      this.sim.energy.calm(12);
+      this.toast('rep.shield.barista');
+    }
     const key = `${m.shopId}:${entry.item}`;
     this.shopTaken.set(key, (this.shopTaken.get(key) ?? 0) + 1);
     const name = this.cfg.text[this.consumable(entry.item)!.nameKey] ?? entry.item;
@@ -1793,6 +2001,7 @@ export class GameSession {
         ally,
         rng: () => this.rng(),
         practice,
+        smileGraceSec: this.perkAdd('smileGraceSec'),
       },
     );
     this.mode = { kind: 'dialogue', battle, npc, pool: p.dialogue, closer: null, closerTime: 0, myLine: null, myLineTime: 0, practice, smiling: false, wrongAge: 99 };
@@ -1807,6 +2016,23 @@ export class GameSession {
       m.closerTime += dt;
       if (m.closerTime > 1.8 || (m.closerTime > 0.4 && c.confirm)) this.finishDialogue(m);
       return;
+    }
+    if (c.stance) {
+      b.setStance(c.stance);
+      if (m.npc.type !== 'ally') this.sim.bus.setContinuous('dialogue', 'dialogue', b.drainScale * this.perkMul('dialogueDrainScale'));
+    }
+    if (c.excuse && m.npc.type !== 'ally') {
+      const person = this.reputation.personOfNpc(m.npc.id) ?? m.npc.id;
+      const used = this.usedExcuses.get(person) ?? new Set<ExcuseId>();
+      const repeated = used.has(c.excuse);
+      const ok = b.useExcuse(c.excuse, repeated);
+      if (repeated) {
+        this.toast('dialogue.excuse.repeat');
+      } else if (ok) {
+        used.add(c.excuse);
+        this.usedExcuses.set(person, used);
+        this.toast(b.ended ? 'dialogue.excuse.ok' : 'dialogue.excuse.bossHalf');
+      }
     }
     if (c.reply) {
       b.respond(c.reply);
@@ -1834,12 +2060,18 @@ export class GameSession {
           this.sim.somatic.trigger('flush', this.cfg.somatic.flush.slip, this.flushScale());
           this.gameEvent('dialogue:wrong');
           break;
+        case 'smileCramp':
+          this.sim.energy.addMood('panic', 6);
+          this.sim.somatic.trigger('flush', 0.15, this.flushScale());
+          this.toast('dialogue.smile.cramp');
+          break;
         case 'flushRemark':
           this.sim.somatic.maxOut('flush');
           this.sim.bus.emit('flushRemark', m.npc.id);
           break;
         case 'parry':
           this.sim.report.parried++;
+          if (this.perkAdd('parryCalmBonus') > 0) this.sim.energy.calm(this.perkAdd('parryCalmBonus'));
           if (m.npc.type === 'hunter') {
             this.sim.somatic.trigger('flush', this.cfg.somatic.flush.refusal, this.flushScale());
             this.sim.bus.emit('refusal');
@@ -1868,8 +2100,16 @@ export class GameSession {
       this.toast('coach.done');
     }
     // 대화가 어떻게 끝났는지가 그 사람의 인상으로 남는다
+    const person = this.reputation.personOfNpc(npc.id);
     const ending = b.outcome === 'endured' && b.wrongCount > 0 ? 'awkward' : b.outcome;
-    if (ending) this.reputation.change(this.reputation.personOfNpc(npc.id), this.cfg.reputation.dialogue[ending]);
+    if (ending && ending !== 'excused') this.reputation.change(person, this.cfg.reputation.dialogue[ending]);
+    if (b.stance === 'brief' && b.outcome !== 'parried' && b.outcome !== 'excused' && npc.type !== 'ally') {
+      this.reputation.change(person, -2);
+    } else if (b.stance === 'engage' && b.outcome === 'satisfied' && npc.type !== 'ally') {
+      this.reputation.change(person, 5);
+      this.sim.energy.calm(10);
+      this.toast('dialogue.engage.bonus');
+    }
     if (npc.type === 'ally') {
       this.sim.life.apply(this.cfg.life.rewards.allyMeet, 'allyMeet');
       this.gameEvent(`met:${npc.id}`);
@@ -1882,7 +2122,7 @@ export class GameSession {
       }
       if (npc.type === 'boss' && b.outcome === 'satisfied') this.sim.life.apply({ income: 4 }, 'bossTalk');
     }
-    npc.endDialogue(b.outcome === 'parried' ? npc.profile.graceAfterParrySec : undefined);
+    npc.endDialogue(b.outcome === 'parried' || b.outcome === 'excused' ? npc.profile.graceAfterParrySec : undefined);
     this.fx.push({ type: 'sound', id: 'sigh' });
     this.mode = this.resumeMode();
   }
@@ -1894,7 +2134,8 @@ export class GameSession {
     const scale = this.rehearsed ? this.cfg.balance.rehearsal.damageScale : 1;
     this.sim.bus.emit(sp.stimulus, speechId, scale);
     this.phoneOpen = false;
-    this.mode = { kind: 'speech', challenge: new SpeechChallenge(this.cfg.dialogueRules.speech, this.cfg.lang === 'en' && sp.chunksEn ? sp.chunksEn : sp.chunks), speechId, time: 0 };
+    const breathCharges = this.rehearsed ? Math.max(2, this.speechBreathCharges) : this.speechBreathCharges;
+    this.mode = { kind: 'speech', challenge: new SpeechChallenge(this.cfg.dialogueRules.speech, this.cfg.lang === 'en' && sp.chunksEn ? sp.chunksEn : sp.chunks, breathCharges), speechId, time: 0 };
   }
 
   private updateSpeech(dt: number, c: Controls, m: Extract<Mode, { kind: 'speech' }>): void {
@@ -1905,7 +2146,11 @@ export class GameSession {
       return;
     }
     if (m.time < 1.5) return; // 소개 문구 읽는 시간
-    if (c.spacePressed) ch.press();
+    if (c.speechBreath && ch.useBreath()) {
+      this.sim.energy.calm(10);
+      this.fx.push({ type: 'sound', id: 'chime' });
+      this.toast('speech.breath');
+    } else if (c.spacePressed) ch.press();
     ch.update(dt, this.sim.somatic.active('stutter'));
     for (const e of ch.drainEvents()) {
       if (e.type === 'chunk' && !e.clean) {
@@ -1970,20 +2215,32 @@ export class GameSession {
     const g = m.game;
     const rw = this.cfg.life.rewards;
     const sender: Record<string, string> = { boss: 'boss', team: 'teamChat', hr: 'work.from.hr' };
-    if (c.reply === 'nod' || c.note === 0) {
-      const ping = g.reply();
+    if (c.workPingId !== null) {
+      const ping = g.replyById(c.workPingId);
+      if (ping) {
+        this.sim.bus.emit('workReply');
+        this.sim.life.apply(rw.workPing[ping.from]!.replied, 'workPingReplied', sender[ping.from]);
+        this.reputation.onEvent(`workPing:replied:${ping.from}`);
+      }
+    } else if (c.reply === 'nod' || c.note === 0) {
+      const ping = g.replyPriority();
       if (ping) {
         this.sim.bus.emit('workReply');
         this.sim.life.apply(rw.workPing[ping.from]!.replied, 'workPingReplied', sender[ping.from]);
         this.reputation.onEvent(`workPing:replied:${ping.from}`);
       }
     }
+    if (c.workMute || c.reply === 'agree') {
+      g.muteTeam(15);
+      this.toast('work.muted');
+    }
     m.idle = c.smile ? 0 : m.idle + dt;
     g.update(dt, c.smile);
-    // 업무 스트레스: 일하는 동안 긴장이 쌓이고, 답 못 한 메신저(팀장은 더)가 짓누른다
+    // 업무 스트레스: 일하는 동안 긴장이 쌓이고, 답 못 한 메신저(팀장은 더)가 짓누른다 (몰입 시 기본 긴장 절반)
     const wc = this.cfg.balance.work;
+    const pressure = wc.pressureStressPerSec * (g.flow >= 1 ? 0.5 : 1);
     const pending = g.pings.reduce((a, pg) => a + (pg.from === 'boss' ? wc.bossPingMultiplier : 1), 0);
-    this.sim.energy.addMood('stress', (wc.pressureStressPerSec + pending * wc.pendingPingStressPerSec) * dt, true);
+    this.sim.energy.addMood('stress', (pressure + pending * wc.pendingPingStressPerSec) * dt, true);
     for (const e of g.drainEvents()) {
       if (e.type === 'ping') {
         this.sim.bus.emit('workPing');
@@ -2192,7 +2449,7 @@ export class GameSession {
       else if (c.textInstead && !mandatory) phone.textInstead();
     }
     this.sim.bus.setContinuous('phone', 'phoneRinging', phone.ringing ? 1 : 0);
-    this.sim.bus.setContinuous('replyAnxiety', 'replyAnxiety', phone.waitingReply ? 1 : 0);
+    this.sim.bus.setContinuous('replyAnxiety', 'replyAnxiety', phone.waitingReply && this.perkAdd('noReplyAnxiety') <= 0 ? 1 : 0);
 
     // 폰 화면 조작
     if (this.phoneOpen && canUse) {
@@ -2368,18 +2625,56 @@ export class GameSession {
     const talkBlocked = this.isModal() && this.mode.kind !== 'seated' && !interruptible;
     const seatedFocus = this.mode.kind === 'seated';
     const far = this.cfg.balance.npcUpdateRange;
+    const allyShieldOn =
+      this.perkAdd('allyShield') > 0 &&
+      this.activeNpcs().some((n) => {
+        if (n.type === 'ally') return dist(n.pos, p.pos) < 4.5;
+        const person = this.reputation.personOfNpc(n.id);
+        return !!person && this.reputation.get(person) >= 75 && dist(n.pos, p.pos) < 4.5;
+      });
+    if (allyShieldOn && this.mode.kind === 'free') this.sim.energy.calm(0.8 * dt);
+
     for (const npc of this.npcs) {
       if (!this.npcActive(npc)) continue;
       // 멀리 있는 사람은 잠시 멈춰 둔다 (넓은 도시의 성능). 쫓아오거나 대화 중이면 계속
       if (!npc.pursuing && npc.state !== 'dialogue' && Math.abs(npc.pos.x - this.player.pos.x) + Math.abs(npc.pos.y - this.player.pos.y) > far) continue;
+      // 옆집 아주머니: 인상이 좋으면 아침 복도에서 가볍게 귀띔하고 지나간다
+      if (
+        npc.id === 'neighbor' &&
+        !this.neighborTipGiven &&
+        this.reputation.get('neighbor') >= 60 &&
+        dist(npc.pos, p.pos) < 4
+      ) {
+        this.neighborTipGiven = true;
+        this.sim.energy.calm(10);
+        npc.endDialogue(30);
+        this.toast('rep.shield.neighbor');
+        continue;
+      }
       const wasPursuing = npc.pursuing;
+      const npcPercept =
+        (this.fakeCallLeft > 0 || allyShieldOn) && npc.type !== 'boss' && npc.type !== 'ally' && npc.type !== 'pet'
+          ? { ...percept, unreachable: true }
+          : percept;
       npc.update(dt, {
         map: this.world.map,
-        player: percept,
+        player: npcPercept,
         playerAreaId: this.area?.id ?? null,
         talkBlocked: talkBlocked || (seatedFocus && npc.type !== 'boss'),
         rng: () => this.rng(),
       });
+      // 서윤 방패: 서윤과 친하면 사무실·회식에서 팀장 시선을 한 번 돌려 준다
+      if (
+        !this.seoyunShieldUsed &&
+        (npc.id === 'boss' || npc.id === 'restBoss') &&
+        npc.state === 'attemptTalk' &&
+        ((this.story.get('seoyun') ?? 0) >= 2 || this.reputation.get('seoyun') >= 60)
+      ) {
+        this.seoyunShieldUsed = true;
+        npc.loseTrack();
+        npc.cooldown = 35;
+        this.toast('rep.shield.seoyun');
+      }
       let warmNodded = false;
       for (const e of npc.drainEvents()) {
         if (e.type !== 'talk') continue;
@@ -2426,7 +2721,7 @@ export class GameSession {
       noise: p.running ? this.cfg.player.runNoiseMultiplier : 1,
       phonePretend: p.phonePretend || this.phoneOpen,
       eyesClosed: p.eyesClosed,
-      hidden: p.hidden,
+      hidden: p.hidden || this.blending || this.slipstreaming,
       unreachable: !!p.lockedSafe || this.sanctuary || this.atHome || m === 'travel' || m === 'elevator' || m === 'work' || m === 'speech' || m === 'metro' || (this.mode.kind === 'bus' && this.mode.phase === 'riding') || p.biking,
     };
   }
@@ -2498,7 +2793,9 @@ export class GameSession {
     // 군중 밀도
     const near = this.crowd.countNear(p.pos, b.crowdDensity.radius);
     let crowd = Math.min(b.crowdDensity.max, near * b.crowdDensity.perAgent);
-    if (this.crowd.slipstream(p.pos, p.moveDir, b.slipstream.behindDist, b.slipstream.lateral)) crowd *= b.slipstream.crowdScale;
+    const slipScale = this.perkMul('flowRateScale') > 1 ? 1.25 : 1;
+    this.slipstreaming = !p.lockedSafe && this.crowd.slipstream(p.pos, p.moveDir, b.slipstream.behindDist * slipScale, b.slipstream.lateral * slipScale);
+    if (this.slipstreaming) crowd *= b.slipstream.crowdScale;
     // 자전거로 사람들 사이를 지나가면 더 조마조마하다
     if (p.biking) crowd *= b.bike.crowdScale;
     crowd *= this.perkMul('crowdScale') * (this.weekCondition?.crowdScale ?? 1);

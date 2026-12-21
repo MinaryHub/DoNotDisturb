@@ -9,4 +9,9 @@ describe('스플래시', () => {
     const cfg = splashSchema.parse(JSON.parse(readFileSync(new URL('../data/splash.json', import.meta.url), 'utf8')));
     for (const l of [cfg.langs.ko, cfg.langs.en]) for (const v of Object.values(l)) expect(v.trim()).not.toBe('');
   });
+
+  it('스플래시 페이드 시간이 0.5초 이하다', () => {
+    const cfg = splashSchema.parse(JSON.parse(readFileSync(new URL('../data/splash.json', import.meta.url), 'utf8')));
+    expect(cfg.fadeSec).toBeLessThanOrEqual(0.5);
+  });
 });

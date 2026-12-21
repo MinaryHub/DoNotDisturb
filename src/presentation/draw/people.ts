@@ -3,7 +3,7 @@
 // 그릴 때는 바라보는 방향으로 돌린 지역 좌표를 쓴다: +x = 앞, +y = 오른쪽.
 
 export type HairStyle = 'short' | 'long' | 'bun' | 'bald' | 'cap' | 'ponytail' | 'curly';
-export type Accessory = 'none' | 'bag' | 'backpack' | 'phone' | 'apron' | 'lanyard' | 'glasses' | 'tray' | 'umbrella';
+export type Accessory = 'none' | 'bag' | 'backpack' | 'phone' | 'apron' | 'lanyard' | 'glasses' | 'tray' | 'umbrella' | 'briefcase' | 'scarf' | 'headphones';
 export type Pattern = 'plain' | 'stripe' | 'collar' | 'jacket' | 'hoodie';
 
 export interface Look {
@@ -113,6 +113,8 @@ export interface PoseOptions {
   tremble?: number;
   /** 앉아 있음: 다리를 앞으로 모으고 팔은 책상 위 */
   seated?: boolean;
+  /** 휴식 중 손에 든 물건: 음료·간식·책 */
+  breakKind?: 'drink' | 'eat' | 'book' | 'fidget' | null;
 }
 
 /** 해가 비치는 방향 (월드, 왼쪽 위) */
@@ -319,6 +321,18 @@ export function drawPerson(ctx: CanvasRenderingContext2D, x: number, y: number, 
       ctx.quadraticCurveTo(0, side * tw * 0.75, td * 0.55, side * tw * 0.5);
       ctx.stroke();
     }
+  } else if (look.accessory === 'scarf') {
+    // 목도리: 목을 두른 띠 + 한쪽 어깨로 늘어진 자락
+    ctx.fillStyle = shade(look.accent, -0.18);
+    roundRectPath(ctx, -td * 0.75, tw * 0.18, td * 0.55, tw * 0.68, r * 0.12);
+    ctx.fill();
+    ctx.fillStyle = look.accent;
+    ctx.beginPath();
+    ctx.ellipse(td * 0.12, 0, td * 0.58, tw * 0.76, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = shade(look.accent, -0.22);
+    ctx.lineWidth = r * 0.05;
+    ctx.stroke();
   }
   ctx.restore(); // 비틀림
 
@@ -331,6 +345,46 @@ export function drawPerson(ctx: CanvasRenderingContext2D, x: number, y: number, 
     ctx.fill();
     ctx.fillStyle = `rgba(160, 210, 255, ${0.85 * (o.phoneHold ?? 0)})`;
     ctx.fillRect(r * 0.72, -r * 0.14, r * 0.22, r * 0.28);
+  } else if (o.breakKind && !o.coverFace) {
+    if (o.breakKind === 'drink') {
+      const cx = r * 0.76;
+      const cy = r * 0.18;
+      ctx.fillStyle = '#f5efe6';
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 0.19, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#7a4f32';
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 0.13, 0, Math.PI * 2);
+      ctx.fill();
+      // 올라오는 김 한 줄
+      const curl = Math.sin(t * 3 + seed) * r * 0.08;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = r * 0.045;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - r * 0.05);
+      ctx.quadraticCurveTo(cx + curl, cy - r * 0.32, cx - curl * 0.6, cy - r * 0.55);
+      ctx.stroke();
+    } else if (o.breakKind === 'eat') {
+      const cx = r * 0.76;
+      const cy = r * 0.12;
+      ctx.fillStyle = '#e5a663';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, r * 0.2, r * 0.15, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff5de';
+      ctx.beginPath();
+      ctx.arc(cx - r * 0.04, cy - r * 0.03, r * 0.07, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (o.breakKind === 'book') {
+      const cx = r * 0.72;
+      ctx.fillStyle = '#6f8ea8';
+      roundRectPath(ctx, cx - r * 0.14, -r * 0.38, r * 0.36, r * 0.76, r * 0.05);
+      ctx.fill();
+      ctx.fillStyle = '#fbf5e6';
+      ctx.fillRect(cx - r * 0.1, -r * 0.32, r * 0.28, r * 0.29);
+      ctx.fillRect(cx - r * 0.1, r * 0.03, r * 0.28, r * 0.29);
+    }
   } else if (look.accessory === 'phone' && !o.reach && !o.coverFace) {
     const hx = -s * r * 0.38 * 0.9;
     const hy = W * 1.02;
@@ -338,6 +392,17 @@ export function drawPerson(ctx: CanvasRenderingContext2D, x: number, y: number, 
     ctx.fillRect(hx - r * 0.06, hy - r * 0.12, r * 0.3, r * 0.2);
     ctx.fillStyle = 'rgba(150, 200, 255, 0.85)';
     ctx.fillRect(hx - r * 0.03, hy - r * 0.09, r * 0.24, r * 0.14);
+  } else if (look.accessory === 'briefcase' && !o.reach && !o.coverFace) {
+    const hx = -s * r * 0.28;
+    const hy = W * 1.24;
+    ctx.fillStyle = shade(look.accent, -0.25);
+    roundRectPath(ctx, hx - r * 0.34, hy - r * 0.11, r * 0.68, r * 0.24, r * 0.06);
+    ctx.fill();
+    ctx.fillStyle = look.accent;
+    roundRectPath(ctx, hx - r * 0.3, hy - r * 0.08, r * 0.6, r * 0.18, r * 0.04);
+    ctx.fill();
+    ctx.fillStyle = '#e6c97a';
+    ctx.fillRect(hx - r * 0.06, hy - r * 0.02, r * 0.12, r * 0.05);
   } else if (look.accessory === 'tray') {
     const px = r * 0.75;
     const py = r * 0.55;
@@ -671,6 +736,26 @@ function drawHead(ctx: CanvasRenderingContext2D, look: Look, o: PoseOptions, r: 
       ctx.beginPath();
       ctx.arc(-hr * 0.02, side * hr * 1.0, hr * 0.07, 0, Math.PI * 2);
       ctx.fill();
+    }
+  }
+  if (look.accessory === 'headphones') {
+    // 오버이어 헤드폰: 정수리를 가로지르는 밴드와 양쪽 쿠션
+    ctx.strokeStyle = shade(look.accent, -0.25);
+    ctx.lineWidth = hr * 0.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-hr * 0.04, -hr * 1.0);
+    ctx.lineTo(-hr * 0.04, hr * 1.0);
+    ctx.stroke();
+    ctx.lineCap = 'butt';
+    for (const side of [-1, 1]) {
+      ctx.fillStyle = look.accent;
+      ctx.beginPath();
+      ctx.ellipse(-hr * 0.04, side * hr * 1.05, hr * 0.26, hr * 0.18, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = hr * 0.05;
+      ctx.stroke();
     }
   }
   ctx.restore();

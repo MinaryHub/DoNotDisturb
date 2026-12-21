@@ -59,6 +59,15 @@ export class Input {
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+    const overlayOpen = Boolean(document.querySelector('.screen[data-open="1"], .options[data-open="1"]'));
+    if (overlayOpen && e.code === 'Tab') return;
+    if (
+      e.target instanceof HTMLButtonElement &&
+      e.target.closest('.screen, .options') &&
+      (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space')
+    ) {
+      return;
+    }
     if (!e.repeat) this.pressedThisFrame.add(e.code);
     this.down.add(e.code);
     // Tab·Space·F1 등 브라우저 기본 동작과 겹치는 키는 막는다

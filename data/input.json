@@ -34,5 +34,7 @@
   "options": ["KeyO"],
   "toggleHints": ["KeyH"],
   "toggleDebug": ["F1"],
-  "leave": ["KeyL"]
+  "leave": ["KeyL"],
+  "justPass": ["KeyG"],
+  "fakeCall": ["KeyB"]
 }

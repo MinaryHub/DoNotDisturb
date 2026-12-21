@@ -5,13 +5,13 @@ import { loadConfig } from './core/loadConfig';
 import { t, type GameConfig } from './core/config';
 import { DebugPanel } from './debug/DebugPanel';
 import { GameSession, NO_CONTROLS, type Controls, type SaveState } from './gameplay/GameSession';
-import { replies } from './sim/DialogueBattle';
+import { replies, stances, type DialogueStance, type ExcuseId } from './sim/DialogueBattle';
 import { AudioDirector } from './presentation/AudioDirector';
 import { PresentationState } from './presentation/PresentationState';
 import { Renderer } from './presentation/Renderer';
 import { loadSettings, saveSettings } from './presentation/Settings';
 import { runSplash } from './presentation/ui/Splash';
-import { GameUI } from './presentation/ui/GameUI';
+import { GameUI, type TitleAction } from './presentation/ui/GameUI';
 import { TouchControls, isTouchDevice } from './presentation/ui/TouchControls';
 
 // 진입점: 설정 로드 → 타이틀 → 고정 스텝(60Hz) 게임 루프 + 가변 프레임 렌더링
@@ -51,6 +51,10 @@ function mergePressed(prev: Controls, next: Controls): Controls {
   out.slot = next.slot ?? prev.slot;
   out.useItem = next.useItem ?? prev.useItem;
   out.menuNav = next.menuNav || prev.menuNav;
+  out.stance = next.stance ?? prev.stance;
+  out.excuse = next.excuse ?? prev.excuse;
+  out.workPingId = next.workPingId ?? prev.workPingId;
+  out.morningPrep = next.morningPrep ?? prev.morningPrep;
   return out;
 }
 
@@ -183,6 +187,58 @@ function boot(): void {
     screen = 'game';
   };
 
+  const handleTitleAction = (action: TitleAction) => {
+    if (screen !== 'title' || ui.optionsOpen) return;
+    if (action === 'start') {
+      start(false);
+    } else if (action === 'new') {
+      writeSave(null);
+      start(true);
+    } else if (action === 'vacation' && cfg.vacationDay) {
+      start(false, true);
+    } else if (action === 'difficulty') {
+      const ids = cfg.balance.difficulty.map((d) => d.id);
+      difficulty = ids[(ids.indexOf(difficulty) + 1) % ids.length]!;
+      try {
+        localStorage.setItem('dnd.difficulty', difficulty);
+      } catch {
+        // 무시
+      }
+      ui.showTitle(titleDay, difficulty);
+    }
+  };
+  ui.onTitleAction = handleTitleAction;
+  ui.onScreenCode = (code) => {
+    if (ui.optionsOpen) return;
+    input.touchDown(code);
+    setTimeout(() => input.touchUp(code), 80);
+  };
+
+  let queuedStance: DialogueStance | null = null;
+  let queuedExcuse: ExcuseId | null = null;
+  let queuedPingId: number | null = null;
+  let queuedWorkMute = false;
+  let queuedBreath = false;
+  let queuedPrep: string | null = null;
+  ui.onDialogueStance = (st) => {
+    queuedStance = st;
+  };
+  ui.onDialogueExcuse = (id) => {
+    queuedExcuse = id;
+  };
+  ui.onWorkPing = (id) => {
+    queuedPingId = id;
+  };
+  ui.onWorkMute = () => {
+    queuedWorkMute = true;
+  };
+  ui.onSpeechBreath = () => {
+    queuedBreath = true;
+  };
+  ui.onMorningPrep = (id) => {
+    queuedPrep = id;
+  };
+
   window.addEventListener('resize', () => renderer?.resize());
 
   // 한 렌더 프레임 동안 모은 입력 → 첫 고정 스텝에만 '눌림'을 전달
@@ -206,8 +262,13 @@ function boot(): void {
     }
     let aim: number | null = null;
     if (input.mouse && input.mouseActive && renderer) {
-      const pp = renderer.camera.toScreen(s.player.pos);
-      aim = Math.atan2(input.mouse.y - pp.y, input.mouse.x - pp.x);
+      const world = renderer.screenToWorld(input.mouse.x, input.mouse.y);
+      if (world) {
+        aim = Math.atan2(world.y - s.player.pos.y, world.x - s.player.pos.x);
+      } else {
+        const pp = renderer.camera.toScreen(s.player.pos);
+        aim = Math.atan2(input.mouse.y - pp.y, input.mouse.x - pp.x);
+      }
     }
     const keyed = mode === 'dialogue' || mode === 'work';
     let reply: Controls['reply'] = null;
@@ -221,7 +282,37 @@ function boot(): void {
     let slot: number | null = null;
     if (mode === 'seated') ['Digit1', 'Digit2', 'Digit3'].forEach((code, i) => input.codePressed(code) && (slot = i));
     let useItem: number | null = null;
-    if (!keyed) (['useItem1', 'useItem2', 'useItem3', 'useItem4', 'useItem5', 'useItem6', 'useItem7', 'useItem8'] as const).forEach((a, i) => input.wasPressed(a) && (useItem = i));
+    if (!keyed && mode !== 'dayIntro') (['useItem1', 'useItem2', 'useItem3', 'useItem4', 'useItem5', 'useItem6', 'useItem7', 'useItem8'] as const).forEach((a, i) => input.wasPressed(a) && (useItem = i));
+    // 아침 준비: [1]~[4]
+    let morningPrep: string | null = queuedPrep;
+    queuedPrep = null;
+    if (mode === 'dayIntro' && !morningPrep) {
+      const ids = ['mirror', 'coffee', 'cat', 'early'];
+      ['Digit1', 'Digit2', 'Digit3', 'Digit4'].forEach((code, i) => input.codePressed(code) && (morningPrep = ids[i]!));
+    }
+    // 대화 태도 전환: [Q/E]
+    let stance: DialogueStance | null = queuedStance;
+    queuedStance = null;
+    if (s.mode.kind === 'dialogue' && !stance) {
+      const cur = stances.indexOf(s.mode.battle.stance);
+      if (input.codePressed('KeyQ')) stance = stances[Math.max(0, cur - 1)]!;
+      else if (input.codePressed('KeyE')) stance = stances[Math.min(stances.length - 1, cur + 1)]!;
+    }
+    // 대화 핑계 카드: [Z/X/C]
+    let excuse: ExcuseId | null = queuedExcuse;
+    queuedExcuse = null;
+    if (mode === 'dialogue' && !excuse) {
+      if (input.codePressed('KeyZ')) excuse = 'restroom';
+      else if (input.codePressed('KeyX')) excuse = 'call';
+      else if (input.codePressed('KeyC')) excuse = 'bus';
+    }
+    const workPingId = queuedPingId;
+    queuedPingId = null;
+    const workMute = queuedWorkMute || (mode === 'work' && input.wasPressed('reply2'));
+    queuedWorkMute = false;
+    const speechBreath = queuedBreath || (mode === 'speech' && (input.codePressed('ShiftLeft') || input.codePressed('ShiftRight')));
+    queuedBreath = false;
+
     const phoneOpen = s.phoneOpen;
     const menuOpen = phoneOpen || mode === 'shop' || mode === 'metroMenu';
     return {
@@ -230,10 +321,10 @@ function boot(): void {
       aim,
       interactPressed: input.wasPressed('interact'),
       interactHeld: input.isDown('interact'),
-      earphonesPressed: input.wasPressed('earphones'),
-      phonePretend: input.isDown('phonePretend'),
-      cover: input.isDown('coverCheeks'),
-      eyesClosed: input.isDown('closeEyes'),
+      earphonesPressed: mode !== 'dialogue' && input.wasPressed('earphones'),
+      phonePretend: mode !== 'dialogue' && input.isDown('phonePretend'),
+      cover: mode !== 'dialogue' && input.isDown('coverCheeks'),
+      eyesClosed: mode !== 'dialogue' && input.isDown('closeEyes'),
       maskPressed: input.wasPressed('mask'),
       useItem,
       reply,
@@ -253,6 +344,14 @@ function boot(): void {
       retry: input.codePressed('KeyR'),
       leave: input.wasPressed('leave'),
       cancel: input.wasPressed('pause'),
+      justPass: mode === 'free' && input.wasPressed('justPass'),
+      fakeCall: mode === 'free' && input.wasPressed('fakeCall'),
+      stance,
+      excuse,
+      workMute,
+      workPingId,
+      speechBreath,
+      morningPrep,
     };
   };
 
@@ -270,22 +369,13 @@ function boot(): void {
     render(frameDt) {
       touch?.update({ screen, session, optionsOpen: ui.optionsOpen, mapOpen: ui.isMapOpen, focus: screen === 'game' ? ui.focusPoints : [] });
       if (screen === 'title') {
-        if (input.wasPressed('confirm')) start(false);
-        else if (input.codePressed('KeyN')) {
-          writeSave(null);
-          start(true);
-        } else if (input.codePressed('KeyV') && cfg.vacationDay) start(false, true);
-        else if (input.codePressed('KeyD')) {
-          const ids = cfg.balance.difficulty.map((d) => d.id);
-          difficulty = ids[(ids.indexOf(difficulty) + 1) % ids.length]!;
-          try {
-            localStorage.setItem('dnd.difficulty', difficulty);
-          } catch {
-            // 무시
-          }
-          ui.showTitle(titleDay, difficulty);
+        if (!ui.optionsOpen) {
+          if (input.wasPressed('confirm')) handleTitleAction('start');
+          else if (input.codePressed('KeyN')) handleTitleAction('new');
+          else if (input.codePressed('KeyV')) handleTitleAction('vacation');
+          else if (input.codePressed('KeyD')) handleTitleAction('difficulty');
         }
-        if (input.wasPressed('options')) ui.toggleOptions();
+        if (input.wasPressed('options') || (ui.optionsOpen && input.wasPressed('pause'))) ui.toggleOptions();
         input.endFrame(frameDt);
         return;
       }

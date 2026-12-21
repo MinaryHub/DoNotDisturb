@@ -159,6 +159,20 @@ describe('GameSession: 월요일 하루 진행', () => {
     expect(s.clock.minutes).toBeGreaterThanOrEqual(minutes + cfg.balance.respawn.hours * 60);
   });
 
+  it('번아웃 페이드 중 확인 입력 시 페이드가 즉시 끝나고, 다음 입력으로 집에서 일어난다', () => {
+    const s = newDay();
+    s.sim.energy.debugSet({ battery: 1, panic: 80 });
+    s.sim.bus.emit('voiceCall');
+    step(s, 0.05);
+    expect(s.mode.kind).toBe('burnout');
+    press(s, { confirm: true });
+    expect(s.mode.kind).toBe('burnout');
+    if (s.mode.kind === 'burnout') expect(s.mode.time).toBeGreaterThanOrEqual(cfg.presentation.fx.burnoutFadeSec);
+    press(s, { confirm: true });
+    expect(s.mode.kind).toBe('free');
+    expect(s.atHome).toBe(true);
+  });
+
   it('너무 늦게 정신을 차리면 오늘은 그대로 끝난다', () => {
     const s = newDay();
     s.clock.skipTo(22 * 60);

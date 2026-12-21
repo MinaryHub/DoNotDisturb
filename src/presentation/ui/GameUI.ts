@@ -1,7 +1,7 @@
 import { t, type GameConfig } from '../../core/config';
 import type { ConsumableDef } from '../../core/configSchemas';
 import type { GameSession, Mode } from '../../gameplay/GameSession';
-import { replies } from '../../sim/DialogueBattle';
+import { excuses, replies, stances, type DialogueStance, type ExcuseId } from '../../sim/DialogueBattle';
 import { formatTime } from '../../sim/DayCycle';
 import { mergeReports } from '../../sim/DayReport';
 import { lifeStatIds } from '../../sim/LifeStats';
@@ -19,8 +19,17 @@ import { itemIcon } from './icons';
 // 상태는 말투·떨림·가려짐 같은 '감각'으로 드러낸다. 예외: 스트레스는 숫자 없는 게이지로 보여준다 (설정에서 끌 수 있음).
 
 export type Screen = 'title' | 'game';
+export type TitleAction = 'start' | 'new' | 'vacation' | 'difficulty';
 
 export class GameUI {
+  onTitleAction: ((action: TitleAction) => void) | null = null;
+  onScreenCode: ((code: string) => void) | null = null;
+  onDialogueStance: ((stance: DialogueStance) => void) | null = null;
+  onDialogueExcuse: ((id: ExcuseId) => void) | null = null;
+  onWorkPing: ((id: number) => void) | null = null;
+  onWorkMute: (() => void) | null = null;
+  onSpeechBreath: (() => void) | null = null;
+  onMorningPrep: ((id: string) => void) | null = null;
   private readonly root = el('div', 'ui', document.body);
   private readonly memo = el('div', 'memo', this.root);
   private readonly memoHead = el('div', 'memo__head', this.memo);
@@ -56,6 +65,8 @@ export class GameUI {
   private readonly bars: { key: string; get: (s: GameSession) => number; row: HTMLElement; fill: HTMLElement; shown: number }[] = [];
   private readonly optionInputs = new Map<string, HTMLInputElement>();
   private readonly screen = el('div', 'screen', document.body);
+  private screenKind = '';
+  private screenShownAt = 0;
   private readonly mapEl = el('div', 'map', document.body);
   private readonly mapCanvas = el('canvas', 'map__canvas', this.mapEl);
   private readonly optionsEl = el('div', 'options', document.body);
@@ -87,13 +98,71 @@ export class GameUI {
     const zoom = el('button', 'map__zoom', this.mapEl, this.tx('map.zoom'));
     zoom.dataset['code'] = 'KeyZ';
     zoom.type = 'button';
+    el('div', 'map__legend', this.mapEl, `${this.tx('map.legend.target')}  ${this.tx('map.legend.quiet')}  ${this.tx('map.legend.event')}`);
     el('div', 'map__hint', this.mapEl, this.tx('map.hint'));
+    this.screen.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement | null;
+      const prepBtn = target?.closest<HTMLButtonElement>('[data-prep]');
+      if (prepBtn) {
+        this.finishScreenTransition();
+        this.onMorningPrep?.(prepBtn.dataset['prep']!);
+        return;
+      }
+      const titleBtn = target?.closest<HTMLButtonElement>('[data-title-action]');
+      if (titleBtn) {
+        this.finishScreenTransition();
+        this.onTitleAction?.(titleBtn.dataset['titleAction'] as TitleAction);
+        return;
+      }
+      const codeBtn = target?.closest<HTMLButtonElement>('[data-screen-code]');
+      if (codeBtn) {
+        this.finishScreenTransition();
+        this.onScreenCode?.(codeBtn.dataset['screenCode']!);
+        return;
+      }
+      this.finishScreenTransition();
+    });
+    this.panel.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement | null;
+      const stanceBtn = target?.closest<HTMLButtonElement>('[data-stance]');
+      if (stanceBtn) {
+        this.onDialogueStance?.(stanceBtn.dataset['stance'] as DialogueStance);
+        return;
+      }
+      const excuseBtn = target?.closest<HTMLButtonElement>('[data-excuse]');
+      if (excuseBtn) {
+        this.onDialogueExcuse?.(excuseBtn.dataset['excuse'] as ExcuseId);
+        return;
+      }
+      const pingBtn = target?.closest<HTMLElement>('[data-ping-id]');
+      if (pingBtn) {
+        this.onWorkPing?.(Number(pingBtn.dataset['pingId']));
+        return;
+      }
+      if (target?.closest('[data-work-mute]')) {
+        this.onWorkMute?.();
+        return;
+      }
+      if (target?.closest('[data-speech-breath]')) {
+        this.onSpeechBreath?.();
+      }
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.repeat) return;
+      if (this.screen.style.display === 'none' || this.screen.classList.contains('screen--instant')) return;
+      if (performance.now() - this.screenShownAt <= 30) return;
+      this.finishScreenTransition();
+    });
   }
 
   private tx(key: string, vars?: Record<string, string | number>): string {
     // 터치 화면: 키보드 키 대신 버튼 이름으로 안내하는 문구가 있으면 그쪽 (`<키>.touch`)
-    if (this.touch && this.cfg.text[`${key}.touch`] !== undefined) return t(this.cfg.text, `${key}.touch`, vars);
-    return t(this.cfg.text, key, vars);
+    const text =
+      this.touch && this.cfg.text[`${key}.touch`] !== undefined
+        ? t(this.cfg.text, `${key}.touch`, vars)
+        : t(this.cfg.text, key, vars);
+    // keep-all에서도 한글과 바로 붙은 여는 괄호 사이가 끊기지 않게 단어 결합자(WJ)를 넣는다
+    return text.replace(/([가-힣])\(/g, '$1\u2060(');
   }
 
   private get touch(): boolean {
@@ -132,7 +201,55 @@ export class GameUI {
   }
 
   toggleOptions(): void {
-    show(this.optionsEl, !this.optionsOpen, 'flex');
+    const open = !this.optionsOpen;
+    if (!open && document.activeElement instanceof HTMLElement && this.optionsEl.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+    this.optionsEl.dataset['open'] = open ? '1' : '0';
+    show(this.optionsEl, open, 'flex');
+  }
+
+  /** 진행 중인 전체 화면 페이드 애니메이션을 즉시 끝낸다 */
+  finishScreenTransition(): void {
+    if (this.screen.style.display !== 'none') this.screen.classList.add('screen--instant');
+  }
+
+  private setScreenContent(kind: string, html: string): void {
+    const visible = html !== '';
+    const sameScreen = visible && this.screenKind === kind && this.screen.style.display !== 'none';
+    const active =
+      document.activeElement instanceof HTMLElement && this.screen.contains(document.activeElement)
+        ? document.activeElement
+        : null;
+    const focusTitleAction = active?.dataset['titleAction'];
+    const focusScreenCode = active?.dataset['screenCode'];
+    const focusPrep = active?.dataset['prep'];
+    show(this.screen, visible, 'flex');
+    this.screen.dataset['kind'] = kind;
+    this.screen.dataset['open'] = visible ? '1' : '0';
+    this.screenKind = visible ? kind : '';
+    if (!visible) {
+      active?.blur();
+      this.screen.classList.remove('screen--instant');
+      setHtml(this.screen, '');
+      return;
+    }
+    if (sameScreen) this.screen.classList.add('screen--instant');
+    else {
+      this.screen.classList.remove('screen--instant');
+      this.screenShownAt = performance.now();
+    }
+    const changed = this.screen.dataset['html'] !== html;
+    setHtml(this.screen, html);
+    if (changed && sameScreen) {
+      if (focusTitleAction) {
+        this.screen.querySelector<HTMLButtonElement>(`[data-title-action="${focusTitleAction}"]`)?.focus({ preventScroll: true });
+      } else if (focusScreenCode) {
+        this.screen.querySelector<HTMLButtonElement>(`[data-screen-code="${focusScreenCode}"]`)?.focus({ preventScroll: true });
+      } else if (focusPrep) {
+        this.screen.querySelector<HTMLButtonElement>(`[data-prep="${focusPrep}"]`)?.focus({ preventScroll: true });
+      }
+    }
   }
 
   toast(key: string, vars?: Record<string, string | number>): void {
@@ -208,20 +325,18 @@ export class GameUI {
   showTitle(continueDay: string | null, difficulty = 'normal'): void {
     const diff = this.cfg.balance.difficulty.find((d) => d.id === difficulty) ?? this.cfg.balance.difficulty[0]!;
     show(this.root, false);
-    show(this.screen, true, 'flex');
-    this.screen.dataset['kind'] = 'title';
-    setHtml(
-      this.screen,
-      `<div class="screen__box">
+    const html = `<div class="screen__box">
         <h1 class="screen__title">${escapeHtml(this.tx('screen.title'))}</h1>
         <p class="screen__body">${escapeHtml(this.tx('screen.subtitle'))}</p>
-        <p class="screen__cta">${escapeHtml(continueDay ? this.tx('screen.continue', { day: continueDay }) : this.tx('screen.start'))}</p>
-        ${continueDay ? `<p class="screen__hint">${escapeHtml(this.tx('screen.newGame'))}</p>` : ''}
-        ${this.cfg.vacationDay ? `<p class="screen__hint screen__vacation">${escapeHtml(this.tx('screen.vacation'))}</p>` : ''}
-        <p class="screen__hint">${escapeHtml(this.tx('diff.title', { name: this.tx(diff.nameKey) }))} — ${escapeHtml(this.tx(diff.descKey))}</p>
+        <div class="screen__menu">
+          <button type="button" class="screen__btn screen__btn--primary" data-title-action="start">${escapeHtml(continueDay ? this.tx('screen.continue', { day: continueDay }) : this.tx('screen.start'))}</button>
+          ${continueDay ? `<button type="button" class="screen__btn" data-title-action="new">${escapeHtml(this.tx('screen.newGame'))}</button>` : ''}
+          ${this.cfg.vacationDay ? `<button type="button" class="screen__btn screen__btn--vacation" data-title-action="vacation">${escapeHtml(this.tx('screen.vacation'))}</button>` : ''}
+          <button type="button" class="screen__btn screen__btn--diff" data-title-action="difficulty">${escapeHtml(this.tx('diff.title', { name: this.tx(diff.nameKey) }))} — ${escapeHtml(this.tx(diff.descKey))}</button>
+        </div>
         <p class="screen__warn">${escapeHtml(this.tx('screen.photosensitive'))}</p>
-      </div>`,
-    );
+      </div>`;
+    this.setScreenContent('title', html);
   }
 
   // ───────────────────────── 매 프레임 ─────────────────────────
@@ -307,7 +422,7 @@ export class GameUI {
     if (!leave.allowed) return `<p class="screen__leave">${escapeHtml(this.tx(leave.noteKey))}</p>`;
     const left = s.cfg.balance.leave.perWeek - s.leaveUsed;
     if (left <= 0) return `<p class="screen__leave">${escapeHtml(this.tx('leave.none'))}</p>`;
-    return `<p class="screen__leave">${escapeHtml(this.tx('leave.offer', { n: left }))}</p>`;
+    return `<button type="button" class="screen__btn screen__btn--leave" data-screen-code="KeyL">${escapeHtml(this.tx('leave.offer', { n: left }))}</button>`;
   }
 
   /** 하루 시작 화면: 오늘만의 작은 사건 */
@@ -460,6 +575,10 @@ export class GameUI {
     if (p.hidden) parts.push(this.tx('hud.hiding'));
     if (p.lockedSafe) parts.push(this.tx('hud.safe'));
     if (s.sanctuary) parts.push(this.tx('hud.sanctuary'));
+    if (s.fakeCallLeft > 0) parts.push(this.tx('stealth.fakeCall.hud', { sec: Math.ceil(s.fakeCallLeft) }));
+    if (s.blending) parts.push(this.tx('stealth.blending'));
+    if (s.slipstreaming) parts.push(this.tx('stealth.slipstream'));
+    if (s.justPassTargetId) parts.push(this.tx('stealth.justPass.prompt'));
     if (s.mode.kind === 'seated') parts.push(this.tx('dinner.focusBuff'));
     setText(this.skills, parts.join('   '));
   }
@@ -656,6 +775,24 @@ export class GameUI {
     const sos = !ally && !s.sosUsed && s.sim.life.get('bond') >= this.cfg.balance.sos.bondMin ? `<span>${escapeHtml(this.tx('dialogue.sos'))}</span>` : '';
     const sosPending = b.sosPending ? `<span class="dlg__sos">${escapeHtml(this.tx('dialogue.sosPending'))} ${Math.ceil(b.sosRemaining)}</span>` : '';
     const boss = !b.canExitNow ? `<span class="dlg__boss">${escapeHtml(this.tx('dialogue.waitBoss'))}</span>` : '';
+    const personKey = s.reputation.personOfNpc(npc.id);
+    const usedSet = personKey ? s.usedExcuses.get(personKey) : undefined;
+    const tacticHtml =
+      !ally && !b.ended
+        ? `<div class="dlg__stances">${stances
+            .map(
+              (st) =>
+                `<button type="button" class="dlg__pill ${b.stance === st ? 'is-on' : ''}" data-stance="${st}" title="${escapeHtml(this.tx(`dialogue.stance.${st}.tip`))}">${escapeHtml(this.tx(`dialogue.stance.${st}`))}</button>`,
+            )
+            .join('')}<span class="dlg__stance-tip">${escapeHtml(this.tx('dialogue.stance.hint'))} · ${escapeHtml(this.tx(`dialogue.stance.${b.stance}.tip`))}</span></div>
+           <div class="dlg__smilebar ${b.inGap ? 'is-gap' : ''} ${b.smileFatigue > 0.72 ? 'is-hot' : ''}"><b class="dlg__smilefill" style="width:${Math.round(b.smileFatigue * 100)}%"></b>${b.inGap ? `<span>${escapeHtml(this.tx('dialogue.smile.breathe'))}</span>` : ''}</div>
+           <div class="dlg__excuses"><span class="dlg__excuse-label">${escapeHtml(this.tx('dialogue.excuse.title'))}</span>${excuses
+             .map((ex) => {
+               const used = !!usedSet?.has(ex);
+               return `<button type="button" class="dlg__excuse ${used ? 'is-used' : ''}" data-excuse="${ex}">${escapeHtml(this.tx(`dialogue.excuse.${ex}`))}${used ? ` <small>(${escapeHtml(this.tx('dialogue.excuse.used'))})</small>` : ''}</button>`;
+             })
+             .join('')}</div>`
+        : '';
     return `<div class="dlg ${ally ? 'dlg--ally' : ''}">
       ${m.practice && !b.ended ? `<div class="dlg__coach">💡 ${escapeHtml(this.tx(this.coachKey(m)))}</div>` : ''}
       <div class="dlg__who"><span class="dlg__face" style="background:${npc.profile.color}">${mood}</span>${escapeHtml(this.tx(npc.profile.displayTagKey))}</div>
@@ -666,7 +803,8 @@ export class GameUI {
       ${
         b.ended
           ? ''
-          : `<div class="dlg__timing"><div class="dlg__bar" style="width:${(b.lineProgress * 100).toFixed(1)}%"></div><div class="dlg__window ${line.kind === 'opening' ? 'dlg__window--gap' : ''}" style="left:${(100 - windowW).toFixed(1)}%;width:${(windowW * 2).toFixed(1)}%"></div></div>
+          : `${tacticHtml}
+             <div class="dlg__timing"><div class="dlg__bar" style="width:${(b.lineProgress * 100).toFixed(1)}%"></div><div class="dlg__window ${line.kind === 'opening' ? 'dlg__window--gap' : ''}" style="left:${(100 - windowW).toFixed(1)}%;width:${(windowW * 2).toFixed(1)}%"></div></div>
              <ul class="dlg__choices">${choices}</ul>
              <div class="dlg__foot">${smile}${sos}${sosPending}${boss}</div>`
       }
@@ -729,6 +867,7 @@ export class GameUI {
     const next = ch.chunks.slice(ch.index).map((w) => `<span class="todo">${escapeHtml(w)}</span>`).join(' ');
     const z = ch.zone;
     void s;
+    const breathBtn = !ch.done && ch.breathLeft > 0 ? `<button type="button" class="speech__breath" data-speech-breath="1">${escapeHtml(this.tx('speech.breath.btn', { n: ch.breathLeft }))}</button>` : '';
     return `<div class="speech">
       <div class="speech__intro">${escapeHtml(this.tx(sp.introKey))}</div>
       <div class="speech__line">${spoken} ${next}</div>
@@ -736,6 +875,7 @@ export class GameUI {
         ch.done
           ? ''
           : `<div class="speech__beat"><div class="speech__zone" style="left:${(z.from * 100).toFixed(1)}%;width:${((z.to - z.from) * 100).toFixed(1)}%"></div><div class="speech__marker" style="left:${(ch.marker * 100).toFixed(1)}%"></div></div>
+             ${breathBtn}
              <div class="speech__hint">${escapeHtml(this.tx('speech.hint'))}</div>`
       }
     </div>`;
@@ -748,7 +888,7 @@ export class GameUI {
     const pings = g.pings
       .map(
         (p) =>
-          `<div class="ping ping--${p.from}" data-code="Digit1" style="--age:${(p.age / timeout).toFixed(2)}"><b>${escapeHtml(this.tx('work.ping'))}</b> ${escapeHtml(this.tx(`work.ping.${p.from}`))}<em>${escapeHtml(this.tx(`work.cost.${p.from}`))}</em></div>`,
+          `<div class="ping ping--${p.from}" data-ping-id="${p.id}" style="--age:${(p.age / timeout).toFixed(2)}"><b>${escapeHtml(this.tx('work.ping'))}</b> ${escapeHtml(this.tx(`work.ping.${p.from}`))}<em>${escapeHtml(this.tx(`work.cost.${p.from}`))}</em></div>`,
       )
       .join('');
     const income = s.sim.life.get('income');
@@ -759,10 +899,17 @@ export class GameUI {
       .reverse()
       .map((c) => `<li class="${c.delta < 0 ? 'why--down' : 'why--up'}">${c.delta < 0 ? '▼' : '▲'} ${escapeHtml(s.lifeWhyText(c))}</li>`)
       .join('');
+    const flowPct = Math.round(g.flow * 100);
+    const muteLabel = `${this.tx('work.muteTeam')}${g.teamMutedFor > 0 ? ` (${Math.ceil(g.teamMutedFor)}s)` : ''}`;
     return `<div class="work">
       <div class="work__title">${escapeHtml(this.tx('work.title'))} · ${g.tasksDone}/${g.tasks}</div>
       <div class="work__bar"><div style="width:${g.progress.toFixed(1)}%"></div></div>
+      <div class="work__flow ${g.flow >= 1 ? 'is-max' : ''}"><span>${escapeHtml(this.tx(g.flow >= 1 ? 'work.flow.max' : 'work.flow'))}</span><b class="work__flowbar"><i style="width:${flowPct}%"></i></b></div>
       <div class="work__pings">${pings}</div>
+      <div class="work__actions">
+        <button type="button" class="work__btn" data-code="Digit1">${escapeHtml(this.tx('work.replyPriority'))}</button>
+        <button type="button" class="work__btn ${g.teamMutedFor > 0 ? 'is-on' : ''}" data-work-mute="1">${escapeHtml(muteLabel)}</button>
+      </div>
       <div class="work__standing"><span>💼 ${escapeHtml(this.tx('life.income'))}</span><b class="rep__bar${income < 40 ? ' rep__bar--low' : ''}"><span style="width:${income.toFixed(0)}%"></span></b></div>
       ${log ? `<ul class="work__log why">${log}</ul>` : ''}
       ${m.idle > 2.5 ? `<div class="work__nudge">${escapeHtml(this.tx('work.nudge'))}</div>` : ''}
@@ -791,9 +938,12 @@ export class GameUI {
         return `<div class="meat meat--${st}" style="--k:${k.toFixed(2)}"><kbd>${i + 1}</kbd></div>`;
       })
       .join('');
-    const leave = m.toastDone ? `<div class="grill__leave ${m.distractedFor > 0 ? 'now' : ''}">[F] ${escapeHtml(this.tx(m.distractedFor > 0 ? 'dinner.leaveNow' : 'dinner.leave'))}</div>` : '';
+    const distractPct = Math.min(100, Math.round((m.distractedFor / 4) * 100));
+    const distract = `<div class="grill__distract ${m.distractedFor > 0 ? 'is-now' : ''}"><span>${escapeHtml(this.tx('dinner.distract.label'))}: ${escapeHtml(this.tx(m.distractedFor > 0 ? 'dinner.distract.now' : 'dinner.distract.watch'))}</span><b class="grill__dbar"><i style="width:${distractPct}%"></i></b></div>`;
+    const leave = m.toastDone ? `<button type="button" class="grill__leave ${m.distractedFor > 0 ? 'now' : ''}" data-code="KeyF">[F] ${escapeHtml(this.tx(m.distractedFor > 0 ? 'dinner.leaveNow' : 'dinner.leave'))}</button>` : '';
     return `<div class="grill">
       <div class="grill__slots">${slots}</div>
+      ${distract}
       <div class="grill__hint">${escapeHtml(this.tx('dinner.grill.hint'))}</div>
       ${leave}
     </div>`;
@@ -892,6 +1042,40 @@ export class GameUI {
     for (const n of s.activeNpcs()) if (n.type !== 'passerby' && n.type !== 'pet' && n.pos.y < groundH) dot(n.pos.x, n.pos.y, n.type === 'ally' ? '#f2c94c' : '#e0645a', 5);
     // 조용한 곳 도감: 찾은 곳은 초록 잎, 몇 곳 찾았는지
     for (const q of this.cfg.quietSpots.spots) if (s.quietFound.has(q.id)) dot(q.at[0], q.at[1], '#7fbf6a', 6);
+    // 오늘의 도시 변수 핀 (겹치지 않게 반경 8칸 이내 중복 제거)
+    const eventPts: { x: number; y: number }[] = [];
+    const pushEvent = (x: number, y: number) => {
+      if (y >= groundH || eventPts.some((pt) => Math.hypot(pt.x - x, pt.y - y) < 8)) return;
+      eventPts.push({ x, y });
+    };
+    for (const h of s.happenings) {
+      for (const bl of h.blocked ?? []) {
+        const it = this.cfg.world.interactables.find((i) => i.id === bl.interactable);
+        if (it) pushEvent(it.at[0], it.at[1]);
+      }
+      for (const as of h.areaStimuli ?? []) {
+        const ar = s.world.map.area(as.area);
+        if (ar) pushEvent(ar.rect[0] + ar.rect[2] / 2, ar.rect[1] + ar.rect[3] / 2);
+      }
+      for (const cl of h.crowdLanes ?? []) {
+        pushEvent((cl.from[0] + cl.to[0]) / 2, (cl.from[1] + cl.to[1]) / 2);
+      }
+      for (const np of h.npcs ?? []) {
+        const mk = this.cfg.world.spawns[np.at];
+        if (mk) pushEvent(mk[0], mk[1]);
+      }
+    }
+    const pulse = 1 + 0.25 * Math.sin(performance.now() * 0.005);
+    for (const pt of eventPts) {
+      const px = (pt.x * scale - sx) * k;
+      const py = (pt.y * scale - sy) * k;
+      g.strokeStyle = 'rgba(255, 138, 91, 0.75)';
+      g.lineWidth = 3;
+      g.beginPath();
+      g.arc(px, py, 10 * pulse, 0, Math.PI * 2);
+      g.stroke();
+      dot(pt.x, pt.y, '#ff8a5b', 7);
+    }
     g.font = '600 20px system-ui, "Malgun Gothic", sans-serif';
     g.textAlign = 'left';
     g.textBaseline = 'top';
@@ -902,6 +1086,19 @@ export class GameUI {
     g.fillText(count, 22, 19);
     dot(shown.x, shown.y, '#fff7d6', 8);
     dot(shown.x, shown.y, '#3f78c9', 5);
+  }
+
+  /** 하루 시작 화면: 아침 준비 카드 4개 중 최대 2개 선택 */
+  private morningPrepHtml(s: GameSession): string {
+    if (s.vacation) return '';
+    const ids = ['mirror', 'coffee', 'cat', 'early'] as const;
+    const cards = ids
+      .map((id) => {
+        const on = s.morningPreps.has(id);
+        return `<button type="button" class="prep__card ${on ? 'is-on' : ''}" data-prep="${id}"><b>${escapeHtml(this.tx(`prep.${id}`))}</b><small>${escapeHtml(this.tx(`prep.${id}.desc`))}</small></button>`;
+      })
+      .join('');
+    return `<div class="prep"><p class="prep__title">${escapeHtml(this.tx('prep.title'))} · ${s.morningPreps.size}/2</p><div class="prep__grid">${cards}</div></div>`;
   }
 
   // ───────────────────────── 화면 ─────────────────────────
@@ -918,8 +1115,9 @@ export class GameUI {
           <p class="screen__body">${escapeHtml(this.tx(s.day.introKey))}</p>
           ${this.happeningsHtml(s)}
           ${this.leaveHtml(s)}
+          ${this.morningPrepHtml(s)}
           ${s.dayIndex === 0 ? `<p class="screen__gauges">${escapeHtml(this.tx('intro.gauges'))}</p>` : ''}
-          <p class="screen__cta">${escapeHtml(this.tx('screen.dayIntro.hint'))}</p>
+          <button type="button" class="screen__btn screen__btn--primary" data-screen-code="Enter">${escapeHtml(this.tx('screen.dayIntro.hint'))}</button>
           <p class="screen__hint screen__keys">${escapeHtml(this.tx('hud.controls'))}</p>
         </div>`;
         break;
@@ -928,12 +1126,12 @@ export class GameUI {
         else
           html = `<div class="screen__box"><h1 class="screen__title">${escapeHtml(this.tx('result.burnout.title'))}</h1>
             <p class="screen__body">${escapeHtml(this.tx('result.burnout.body'))}</p>
-            <p class="screen__cta">${escapeHtml(this.tx('result.wakeHome'))}</p></div>`;
+            <button type="button" class="screen__btn screen__btn--primary" data-screen-code="Enter">${escapeHtml(this.tx('result.wakeHome'))}</button></div>`;
         break;
       case 'collapse':
         html = `<div class="screen__box"><h1 class="screen__title">${escapeHtml(this.tx('result.collapse.title'))}</h1>
           <p class="screen__body">${escapeHtml(this.tx(`result.collapse.${m.stat}`))}</p>
-          <p class="screen__cta">${escapeHtml(this.tx('result.retry'))}</p></div>`;
+          <button type="button" class="screen__btn screen__btn--primary" data-screen-code="KeyR">${escapeHtml(this.tx('result.retry'))}</button></div>`;
         break;
       case 'night':
         html = this.nightHtml(s, m);
@@ -944,9 +1142,7 @@ export class GameUI {
       default:
         kind = '';
     }
-    show(this.screen, html !== '', 'flex');
-    this.screen.dataset['kind'] = kind;
-    setHtml(this.screen, html);
+    this.setScreenContent(kind, html);
   }
 
   private reportRows(r: ReturnType<typeof mergeReports>): string {
@@ -998,7 +1194,7 @@ export class GameUI {
       <ul class="settle">${night}<li><span>${escapeHtml(this.tx('night.nextMax'))}</span> <b class="nextmax"><span style="width:${m.nextMax}%"></span></b></li></ul>
       ${this.perkChoiceHtml(m)}
       <p class="screen__comfort">${escapeHtml(comfort)}</p>
-      <p class="screen__cta">${escapeHtml(this.tx('night.next'))}</p>
+      <button type="button" class="screen__btn screen__btn--primary" data-screen-code="Enter">${escapeHtml(this.tx('night.next'))}</button>
     </div>`;
   }
 
@@ -1094,7 +1290,7 @@ export class GameUI {
       ${this.achievementsHtml(s)}
       ${this.epilogueHtml(s)}
       <p class="screen__comfort">${escapeHtml(this.tx('report.comfort.2'))}</p>
-      <p class="screen__cta">${escapeHtml(this.tx('final.restart'))}</p>
+      <button type="button" class="screen__btn screen__btn--primary" data-screen-code="KeyR">${escapeHtml(this.tx('final.restart'))}</button>
     </div>`;
   }
 

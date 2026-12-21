@@ -154,10 +154,14 @@ export class TouchControls {
           stick: false,
         };
       case 'speech':
-        return { main: [...call, { code: 'Space', label: 'touch.speak', big: true }], top, stick: false };
+        return {
+          main: [...call, { code: 'Space', label: 'touch.speak', big: true }, ...(s.mode.challenge.breathLeft > 0 ? [{ code: 'ShiftLeft', label: 'touch.breath' }] : [])],
+          top,
+          stick: false,
+        };
       case 'work':
         // 메신저 답장은 왼쪽 업무 창의 메신저 칸을 누른다 (오른손은 집중을 누르고 있으니까)
-        return { main: [...call, { code: 'Space', label: 'touch.focus', hold: true, big: true }, { code: 'Escape', label: 'touch.break' }], top, stick: false };
+        return { main: [...call, { code: 'Space', label: 'touch.focus', hold: true, big: true }, { code: 'Digit2', label: 'touch.muteTeam' }, { code: 'Escape', label: 'touch.break' }], top, stick: false };
       case 'piano':
         return {
           main: ['KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyG', 'KeyH', 'KeyJ'].map((code, i) => ({ code, label: `touch.note${i + 1}` })).concat([{ code: 'Escape', label: 'touch.stop' }]),
@@ -180,9 +184,11 @@ export class TouchControls {
         return {
           main: [
             ...call,
-            { code: 'KeyF', label: 'touch.interact', big: true, hold: true },
+            ...(s.justPassTargetId ? [{ code: 'KeyG', label: 'touch.justPass', big: true }] : []),
+            { code: 'KeyF', label: 'touch.interact', big: !s.justPassTargetId, hold: true },
             { code: 'ShiftLeft', label: 'touch.run', toggle: true },
             { code: 'KeyE', label: 'touch.earphones' },
+            { code: 'KeyB', label: 'touch.fakeCall' },
             { code: 'KeyQ', label: 'touch.phonePretend', hold: true },
             { code: 'KeyC', label: 'touch.cover', hold: true },
             { code: 'KeyX', label: 'touch.eyes', hold: true },

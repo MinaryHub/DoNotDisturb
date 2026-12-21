@@ -13,7 +13,9 @@ const order: SplashLang[] = ['ko', 'en'];
 export function runSplash(initial: SplashLang): Promise<SplashLang> {
   return new Promise((resolve) => {
     let pick = initial;
-    let ready = false;
+    let state: 'intro' | 'ready' | 'exiting' | 'done' = 'intro';
+    let introTimer = 0;
+    let exitTimer = 0;
     const root = document.createElement('div');
     root.className = 'splash';
     root.style.setProperty('--splash-fade', `${cfg.fadeSec}s`);
@@ -50,28 +52,45 @@ export function runSplash(initial: SplashLang): Promise<SplashLang> {
       hint.textContent = cfg.langs[pick].hint;
       hint.lang = pick;
     };
-    const done = () => {
-      if (!ready) return;
-      ready = false;
+    const finishIntro = () => {
+      if (state !== 'intro') return;
+      window.clearTimeout(introTimer);
+      state = 'ready';
+      root.classList.add('splash--ready', 'splash--instant');
+    };
+    const finishExit = () => {
+      if (state === 'done') return;
+      state = 'done';
+      window.clearTimeout(introTimer);
+      window.clearTimeout(exitTimer);
       window.removeEventListener('keydown', onKey, true);
+      root.remove();
+      resolve(pick);
+    };
+    const beginExit = () => {
+      if (state === 'exiting') return finishExit();
+      if (state === 'done') return;
+      window.clearTimeout(introTimer);
+      state = 'exiting';
       root.classList.add('splash--out');
-      setTimeout(() => {
-        root.remove();
-        resolve(pick);
-      }, 380);
+      exitTimer = window.setTimeout(finishExit, 250);
     };
     const onKey = (e: KeyboardEvent) => {
       // 게임 입력으로 새지 않게 여기서 먹는다
       e.preventDefault();
       e.stopPropagation();
       if (e.repeat) return;
+      if (state === 'exiting') return finishExit();
       if (e.code === 'ArrowLeft' || e.code === 'ArrowUp' || e.code === 'KeyA' || e.code === 'KeyW') pick = 'ko';
       else if (e.code === 'ArrowRight' || e.code === 'ArrowDown' || e.code === 'KeyD' || e.code === 'KeyS') pick = 'en';
       else if (e.code === 'Tab') pick = pick === 'ko' ? 'en' : 'ko';
       else if (e.code === 'Digit1' || e.code === 'Numpad1') pick = 'ko';
       else if (e.code === 'Digit2' || e.code === 'Numpad2') pick = 'en';
-      else if (e.code === 'Enter' || e.code === 'Space' || e.code === 'NumpadEnter') return done();
-      else return;
+      else if (e.code === 'Enter' || e.code === 'Space' || e.code === 'NumpadEnter') {
+        if (state === 'intro') return finishIntro();
+        return beginExit();
+      } else return;
+      if (state === 'intro') finishIntro();
       render();
     };
     for (const b of root.querySelectorAll<HTMLButtonElement>('.splash__lang')) {
@@ -79,17 +98,18 @@ export function runSplash(initial: SplashLang): Promise<SplashLang> {
         pick = b.dataset['lang'] === 'en' ? 'en' : 'ko';
         render();
         // 버튼을 직접 누르면 글자가 다 떠오르기 전이어도 바로 시작
-        ready = true;
-        done();
+        beginExit();
       });
     }
+    root.addEventListener('pointerdown', (e) => {
+      if ((e.target as HTMLElement | null)?.closest('.splash__lang')) return;
+      if (state === 'intro') finishIntro();
+      else if (state === 'exiting') finishExit();
+    });
     window.addEventListener('keydown', onKey, true);
     render();
-    // 글자가 떠오른 뒤부터 고를 수 있다 (실수로 바로 넘어가지 않게)
-    setTimeout(() => {
-      ready = true;
-      root.classList.add('splash--ready');
-    }, cfg.fadeSec * 1000);
+    // 글자가 떠오른 뒤부터 키보드로 넘어간다 (추가 입력 시 즉시 완료)
+    introTimer = window.setTimeout(finishIntro, cfg.fadeSec * 1000);
   });
 }
 
