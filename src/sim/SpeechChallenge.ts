@@ -16,6 +16,7 @@ export class SpeechChallenge {
   marker = 0;
   hits = 0;
   misses = 0;
+  breathLeft: number;
   readonly spoken: { text: string; clean: boolean }[] = [];
   private stutter = false;
   private readonly events: SpeechEvent[] = [];
@@ -23,7 +24,10 @@ export class SpeechChallenge {
   constructor(
     private readonly cfg: SpeechConfig,
     readonly chunks: readonly string[],
-  ) {}
+    breathCharges = 0,
+  ) {
+    this.breathLeft = breathCharges;
+  }
 
   get done(): boolean {
     return this.index >= this.chunks.length;
@@ -45,6 +49,14 @@ export class SpeechChallenge {
     if (this.done) return;
     const z = this.zone;
     this.resolve(this.marker >= z.from && this.marker <= z.to);
+  }
+
+  /** 미리 연습한 호흡 쉼표: 현재 마디를 매끄럽게 넘긴다 */
+  useBreath(): boolean {
+    if (this.done || this.breathLeft <= 0) return false;
+    this.breathLeft--;
+    this.resolve(true);
+    return true;
   }
 
   drainEvents(): SpeechEvent[] {

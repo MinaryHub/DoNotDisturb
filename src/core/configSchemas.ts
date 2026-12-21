@@ -54,6 +54,8 @@ export const inputActions = [
   'toggleHints',
   'toggleDebug',
   'leave',
+  'justPass',
+  'fakeCall',
 ] as const;
 export type InputAction = (typeof inputActions)[number];
 
@@ -159,6 +161,18 @@ export const balanceConfigSchema = z.object({
   sweat: z.object({ rumbleMs: nonNegative }),
   sos: z.object({ bondMin: nonNegative }),
   boss: z.object({ visitAfterIgnoredMessages: positive }),
+  /** 능동 사회적 스텔스: 눈인사 지나치기(Just-Pass), 통화하는 척 위장(fakeCall), 환경 위장(blending) */
+  stealth: z.object({
+    justPassMinNotice: unit,
+    justPassRange: positive,
+    justPassCooldownSec: positive,
+    justPassCalm: nonNegative,
+    justPassFailPanic: nonNegative,
+    fakeCallDurationSec: positive,
+    fakeCallCooldownSec: positive,
+    fakeCallRepeatPanic: nonNegative,
+    blendRange: positive,
+  }),
 });
 export type BalanceConfig = z.infer<typeof balanceConfigSchema>;
 
@@ -537,7 +551,7 @@ export const npcProfileSchema = z.object({
       skin: z.string().optional(),
       hair: z.string().optional(),
       hairStyle: z.enum(['short', 'long', 'bun', 'bald', 'cap', 'ponytail', 'curly']).optional(),
-      accessory: z.enum(['none', 'bag', 'backpack', 'phone', 'apron', 'lanyard', 'glasses', 'tray', 'umbrella']).optional(),
+      accessory: z.enum(['none', 'bag', 'backpack', 'phone', 'apron', 'lanyard', 'glasses', 'tray', 'umbrella', 'briefcase', 'scarf', 'headphones']).optional(),
       accent: z.string().optional(),
     })
     .optional(),
@@ -1067,6 +1081,22 @@ export const perkEffectsSchema = z
       favorScale: positive,
       /** 공유 자전거 요금 없음 (정기권) */
       bikeFree: nonNegative,
+      /** 이어폰을 껴도 뒤쪽 소리 파동이 보임 */
+      oneEarRing: nonNegative,
+      /** 패링·눈인사 성공 시 마음 진정 보너스 */
+      parryCalmBonus: nonNegative,
+      /** 미소를 놓쳐도 유지되는 유예 시간(초) + 얼굴 피로 절반 */
+      smileGraceSec: nonNegative,
+      /** 골목·공원 추가 이동 속도 배율 + 조용한 곳 발견 2배 */
+      alleySpeedBonus: nonNegative,
+      /** 문자 답장 대기 불안 제거 */
+      noReplyAnxiety: nonNegative,
+      /** 편한 사이(75+) 근처에서 회복·시선 보호 */
+      allyShield: nonNegative,
+      /** 통화하는 척·눈인사 쿨다운 배율 */
+      fakeCallCooldownScale: positive,
+      /** 업무 몰입(Flow) 상승 속도 배율 */
+      flowRateScale: positive,
   })
   .partial();
 

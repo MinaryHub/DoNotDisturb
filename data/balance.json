@@ -143,5 +143,16 @@
   },
   "boss": {
     "visitAfterIgnoredMessages": 2
+  },
+  "stealth": {
+    "justPassMinNotice": 0.65,
+    "justPassRange": 7.5,
+    "justPassCooldownSec": 8,
+    "justPassCalm": 8,
+    "justPassFailPanic": 14,
+    "fakeCallDurationSec": 6,
+    "fakeCallCooldownSec": 35,
+    "fakeCallRepeatPanic": 22,
+    "blendRange": 1.6
   }
 }

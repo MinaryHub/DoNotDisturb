@@ -15,7 +15,7 @@
     "lightRadiusTiles": 13,
     "lightRadiusCritical": 4.5,
     "wallCloseIn": 0.22,
-    "burnoutFadeSec": 2.5,
+    "burnoutFadeSec": 0.5,
     "chromaticPx": 5,
     "migraineBlurPx": 1.6,
     "flushHeight": 0.32,

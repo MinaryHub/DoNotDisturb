@@ -8,6 +8,10 @@
 export type LineKind = 'question' | 'story' | 'opening' | 'remark';
 export type Reply = 'nod' | 'agree' | 'answer' | 'exit';
 export const replies: readonly Reply[] = ['nod', 'agree', 'answer', 'exit'];
+export type DialogueStance = 'brief' | 'balanced' | 'engage';
+export const stances: readonly DialogueStance[] = ['brief', 'balanced', 'engage'];
+export type ExcuseId = 'restroom' | 'call' | 'bus';
+export const excuses: readonly ExcuseId[] = ['restroom', 'call', 'bus'];
 
 /** 대사 종류별로 자연스러운 반응 */
 export const fittingReplies: Readonly<Record<LineKind, readonly Reply[]>> = {
@@ -59,6 +63,8 @@ export interface DialogueOptions {
   rng: () => number;
   /** 연습 대화: 어색한 반응도 시간·만족도 손해가 없고, 미소를 놓쳐도 덜 떨어진다 */
   practice?: boolean;
+  /** 미소를 놓쳐도 떨어지기 전 유예 시간(초) + 피로 누적 절반 */
+  smileGraceSec?: number;
 }
 
 export interface DialogueFrameInput {
@@ -69,7 +75,7 @@ export interface DialogueFrameInput {
   flushRemarkable: boolean;
 }
 
-export type DialogueOutcome = 'satisfied' | 'parried' | 'endured' | 'sos';
+export type DialogueOutcome = 'satisfied' | 'parried' | 'endured' | 'sos' | 'excused';
 
 export type DialogueEvent =
   | { type: 'line'; line: DialogueLine }
@@ -77,6 +83,8 @@ export type DialogueEvent =
   | { type: 'parry' }
   | { type: 'wrong'; reply: Reply }
   | { type: 'flushRemark' }
+  | { type: 'smileCramp' }
+  | { type: 'excuse'; id: ExcuseId; repeated: boolean }
   | { type: 'end'; outcome: DialogueOutcome; closer: string };
 
 type Phase = 'speaking' | 'gap' | 'ended';
@@ -87,6 +95,9 @@ export class DialogueBattle {
   wrongCount = 0;
   smileDroppedSec = 0;
   outcome: DialogueOutcome | null = null;
+  stance: DialogueStance = 'balanced';
+  smileFatigue = 0;
+  excuseUsed = false;
 
   private phase: Phase = 'speaking';
   private line: DialogueLine;
@@ -97,6 +108,7 @@ export class DialogueBattle {
   private remarked = false;
   private sosLeft = -1;
   private stutterNow = false;
+  private smileGraceLeft = 0;
   private readonly bag: DialogueLine[] = [];
   private readonly events: DialogueEvent[] = [];
 
@@ -106,6 +118,7 @@ export class DialogueBattle {
     private readonly opts: DialogueOptions,
   ) {
     this.line = pool.greeting;
+    this.smileGraceLeft = opts.smileGraceSec ?? 0;
     this.events.push({ type: 'line', line: this.line });
   }
 
@@ -115,6 +128,15 @@ export class DialogueBattle {
 
   get ended(): boolean {
     return this.phase === 'ended';
+  }
+
+  get inGap(): boolean {
+    return this.phase === 'gap';
+  }
+
+  /** 현재 태도별 대화 에너지 소모 배율 */
+  get drainScale(): number {
+    return this.stance === 'brief' ? 0.6 : this.stance === 'engage' ? 1.35 : 1;
   }
 
   /** 현재 대사 진행률 0~1 (대사 끝 = 1) */
@@ -127,7 +149,8 @@ export class DialogueBattle {
   }
 
   get windowSec(): number {
-    return this.cfg.parryWindowSec * (this.stutterNow ? 0.5 : 1);
+    const stanceMul = this.stance === 'engage' ? 0.85 : 1;
+    return this.cfg.parryWindowSec * (this.stutterNow ? 0.5 : 1) * stanceMul;
   }
 
   /** 지금이 대사 끝 ±윈도우 안인지 */
@@ -150,7 +173,31 @@ export class DialogueBattle {
   }
 
   get remainingSec(): number {
-    return Math.max(0, this.opts.baseDurationSec + this.extraSec - this.elapsed);
+    const base = this.opts.baseDurationSec * (this.stance === 'brief' ? 0.75 : 1);
+    return Math.max(0, base + this.extraSec - this.elapsed);
+  }
+
+  setStance(s: DialogueStance): void {
+    if (this.phase !== 'ended') this.stance = s;
+  }
+
+  /** 핑계 탈출 카드: 한 대화에 1회. 같은 사람에게 이미 쓴 핑계면 어색함 페널티 */
+  useExcuse(id: ExcuseId, repeated: boolean): boolean {
+    if (this.phase === 'ended' || this.excuseUsed || this.opts.ally) return false;
+    this.excuseUsed = true;
+    this.events.push({ type: 'excuse', id, repeated });
+    if (repeated) {
+      this.wrong('exit');
+      return false;
+    }
+    if (!this.canExitNow) {
+      // 보스/긴 대화: 최소 대화 시간의 절반을 단축하고 만족도를 올려 탈출 틈을 만든다
+      this.elapsed += Math.max(4, (this.opts.minDurationSec - this.elapsed) * 0.5);
+      this.satisfaction = Math.min(100, this.satisfaction + 25);
+      return true;
+    }
+    this.finish('excused');
+    return true;
   }
 
   /** SOS: 일정 시간 후 가짜 긴급 전화로 페널티 없이 이탈 */
@@ -178,7 +225,8 @@ export class DialogueBattle {
       this.wrong(reply);
       return;
     }
-    const gain = this.cfg.satisfactionPerReply * (perfect ? this.cfg.perfectMultiplier : 1);
+    const stanceMul = this.stance === 'brief' ? 0.8 : this.stance === 'engage' ? 1.35 : 1;
+    const gain = this.cfg.satisfactionPerReply * (perfect ? this.cfg.perfectMultiplier : 1) * stanceMul;
     this.satisfaction = Math.min(100, this.satisfaction + gain);
     this.events.push({ type: 'reply', reply, fitting, perfect });
     if (this.satisfaction >= 100 && this.canExitNow) this.finish('satisfied');
@@ -189,9 +237,27 @@ export class DialogueBattle {
     this.stutterNow = input.stutter;
     this.elapsed += dt;
 
-    if (!this.opts.ally && !input.smiling) {
-      this.smileDroppedSec += dt;
-      this.satisfaction = Math.max(0, this.satisfaction - this.cfg.smileDropPerSec * (this.opts.practice ? 0.5 : 1) * dt);
+    if (!this.opts.ally) {
+      const fatigueScale = this.opts.smileGraceSec ? 0.5 : 1;
+      if (input.smiling) {
+        this.smileGraceLeft = this.opts.smileGraceSec ?? 0;
+        const rate = this.phase === 'gap' ? 0.25 : 0.08;
+        this.smileFatigue = Math.min(1, this.smileFatigue + rate * fatigueScale * dt);
+        if (this.smileFatigue >= 1) {
+          this.smileFatigue = 0.5;
+          this.events.push({ type: 'smileCramp' });
+        }
+      } else if (this.phase === 'gap') {
+        // 대사 사이 틈: 미소를 풀고 숨을 고를 수 있다
+        this.smileFatigue = Math.max(0, this.smileFatigue - dt * 0.7);
+      } else if (this.smileGraceLeft > 0) {
+        this.smileGraceLeft = Math.max(0, this.smileGraceLeft - dt);
+        this.smileFatigue = Math.max(0, this.smileFatigue - dt * 0.25);
+      } else {
+        this.smileDroppedSec += dt;
+        this.smileFatigue = Math.max(0, this.smileFatigue - dt * 0.25);
+        this.satisfaction = Math.max(0, this.satisfaction - this.cfg.smileDropPerSec * (this.opts.practice ? 0.5 : 1) * dt);
+      }
     }
 
     if (this.sosLeft >= 0) {
@@ -220,7 +286,8 @@ export class DialogueBattle {
       this.finish('satisfied');
       return;
     }
-    if (this.elapsed >= this.opts.baseDurationSec + this.extraSec && this.canExitNow) {
+    const base = this.opts.baseDurationSec * (this.stance === 'brief' ? 0.75 : 1);
+    if (this.elapsed >= base + this.extraSec && this.canExitNow) {
       this.finish('endured');
       return;
     }
@@ -264,7 +331,12 @@ export class DialogueBattle {
   private finish(outcome: DialogueOutcome): void {
     this.phase = 'ended';
     this.outcome = outcome;
-    const closer = outcome === 'endured' && this.wrongCount > 0 ? this.pool.closers.awkward : this.pool.closers[outcome];
+    const closer =
+      outcome === 'excused'
+        ? this.pool.closers.parried
+        : outcome === 'endured' && this.wrongCount > 0
+          ? this.pool.closers.awkward
+          : this.pool.closers[outcome];
     this.events.push({ type: 'end', outcome, closer });
   }
 }

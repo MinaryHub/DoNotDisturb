@@ -12,6 +12,10 @@ export type WorkEvent = { type: 'ping'; ping: WorkPing } | { type: 'pingIgnored'
 export class WorkGame {
   progress = 0;
   tasksDone = 0;
+  /** 0~1: 연속 집중 몰입 게이지 (1이면 작업 속도 ×1.8) */
+  flow = 0;
+  /** 단톡방 알림 무음 남은 시간(초) */
+  teamMutedFor = 0;
   readonly pings: WorkPing[] = [];
   private nextPing: number;
   private seq = 0;
@@ -23,6 +27,7 @@ export class WorkGame {
     private readonly pingEvery: readonly [number, number],
     private readonly pingTimeout: number,
     private readonly rng: () => number,
+    private readonly flowRateScale = 1,
   ) {
     this.nextPing = pingEvery[0];
   }
@@ -33,8 +38,12 @@ export class WorkGame {
 
   update(dt: number, focusing: boolean): void {
     if (this.done) return;
+    this.teamMutedFor = Math.max(0, this.teamMutedFor - dt);
+    if (focusing) this.flow = Math.min(1, this.flow + (dt / 5) * this.flowRateScale);
+    else this.flow = Math.max(0, this.flow - dt * 0.35);
+    const flowMul = this.flow >= 1 ? 1.8 : 1 + this.flow * 0.35;
     // 답하지 않은 알림이 있으면 집중이 반으로 줄어든다
-    if (focusing) this.progress += this.focusPerSec * dt * (this.pings.length > 0 ? 0.5 : 1);
+    if (focusing) this.progress += this.focusPerSec * dt * flowMul * (this.pings.length > 0 ? 0.5 : 1);
     if (this.progress >= 100) {
       this.progress = 0;
       this.tasksDone++;
@@ -48,9 +57,12 @@ export class WorkGame {
     if (this.nextPing <= 0) {
       this.nextPing = this.pingEvery[0] + this.rng() * (this.pingEvery[1] - this.pingEvery[0]);
       const r = this.rng();
-      const ping: WorkPing = { id: ++this.seq, from: r < 0.3 ? 'boss' : r < 0.8 ? 'team' : 'hr', age: 0 };
-      this.pings.push(ping);
-      this.events.push({ type: 'ping', ping });
+      const from: WorkPing['from'] = r < 0.3 ? 'boss' : r < 0.8 ? 'team' : 'hr';
+      if (!(from === 'team' && this.teamMutedFor > 0)) {
+        const ping: WorkPing = { id: ++this.seq, from, age: 0 };
+        this.pings.push(ping);
+        this.events.push({ type: 'ping', ping });
+      }
     }
     for (let i = this.pings.length - 1; i >= 0; i--) {
       const p = this.pings[i]!;
@@ -65,6 +77,38 @@ export class WorkGame {
   /** 가장 오래된 알림에 답장 */
   reply(): WorkPing | null {
     return this.pings.shift() ?? null;
+  }
+
+  /** 중요한 알림(팀장·인사) 먼저 답장, 없으면 가장 오래된 알림 */
+  replyPriority(): WorkPing | null {
+    let idx = this.pings.findIndex((p) => p.from === 'boss');
+    if (idx < 0) idx = this.pings.findIndex((p) => p.from === 'hr');
+    if (idx < 0) idx = this.pings.length > 0 ? 0 : -1;
+    if (idx < 0) return null;
+    this.flow = Math.max(0, this.flow - 0.35);
+    return this.pings.splice(idx, 1)[0]!;
+  }
+
+  /** 클릭한 특정 알림에 답장 */
+  replyById(id: number): WorkPing | null {
+    const idx = this.pings.findIndex((p) => p.id === id);
+    if (idx < 0) return null;
+    this.flow = Math.max(0, this.flow - 0.35);
+    return this.pings.splice(idx, 1)[0]!;
+  }
+
+  /** 단톡방 무음: 쌓인 단톡 알림을 비우고 잠시 동안 새 단톡 알림을 막는다 */
+  muteTeam(sec = 15): number {
+    this.teamMutedFor = Math.max(this.teamMutedFor, sec);
+    let removed = 0;
+    for (let i = this.pings.length - 1; i >= 0; i--) {
+      if (this.pings[i]!.from === 'team') {
+        this.pings.splice(i, 1);
+        removed++;
+      }
+    }
+    this.flow = Math.max(0, this.flow - 0.25);
+    return removed;
   }
 
   drainEvents(): WorkEvent[] {
