@@ -3,6 +3,7 @@ import {
   balanceConfigSchema,
   campaignSchema,
   creditsSchema,
+  dressingSchema,
   gamepadConfigSchema,
   titleSceneSchema,
   daySchema,
@@ -41,6 +42,7 @@ import {
   worldDefSchema,
   type BalanceConfig,
   type CreditsConfig,
+  type DressingConfig,
   type GamepadConfig,
   type TitleSceneConfig,
   type DayDef,
@@ -74,6 +76,7 @@ export interface GameConfig {
   gamepad: GamepadConfig;
   titleScene: TitleSceneConfig;
   credits: CreditsConfig;
+  dressing: DressingConfig;
   balance: BalanceConfig;
   items: ItemsConfig;
   chores: ChoresConfig;
@@ -146,6 +149,7 @@ export function parseGameConfig(raw: RawConfig, lang: Lang = 'ko'): GameConfig {
     gamepad: parseConfig(gamepadConfigSchema, j('gamepad.json'), 'data/gamepad.json'),
     titleScene: parseConfig(titleSceneSchema, j('title.json'), 'data/title.json'),
     credits: parseConfig(creditsSchema, j('credits.json'), 'data/credits.json'),
+    dressing: parseConfig(dressingSchema, j('dressing.json'), 'data/dressing.json'),
     balance: parseConfig(balanceConfigSchema, j('balance.json'), 'data/balance.json'),
     items: parseConfig(itemsConfigSchema, j('items.json'), 'data/items.json'),
     chores: parseConfig(choresConfigSchema, j('chores.json'), 'data/chores.json'),

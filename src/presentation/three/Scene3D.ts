@@ -6,10 +6,18 @@ import { inRect, type Rect, type TileMap, type Vec2 } from '../../world/TileMap'
 import type { RoofBuilding } from '../draw/ambient';
 import { BUS_BODY, BUS_LENGTH, BUS_WIDTH } from '../draw/bus';
 import type { Look } from '../draw/people';
+import { cellHash, Dresser, findLanes, type DressTree } from '../../world/Dressing';
+import { buildWorld } from '../../world/World';
+import { Batch, kitUniforms, linear, ModelBuilder, patchWall, propMaterial, WALL_PATTERNS, waterMaterial, type Model, type WallPattern } from './kit';
+import { FURNITURE, furnitureModel, type Face } from './furniture';
+import { roofGeometry } from './roofs3d';
+import { streetModel } from './streetModels';
+import { Traffic } from './Traffic';
 
 // 3D 시점: 위에서 비스듬히 내려다보는 Three.js 장면.
 // 게임 판정(충돌·시야·길찾기)은 2D 타일 그대로이고, 이 장면은 그리기만 한다.
-// 바닥은 2D 렌더러의 바닥 청크 그림을 텍스처로 쓰고, 벽·가구는 높이만큼 세운 상자, 사람은 도형을 조합한다.
+// 바닥은 2D 렌더러의 바닥 청크 그림을 텍스처로 쓰고, 벽은 높이만큼 세운 상자, 가구(furniture.ts)·거리 소품(streetModels.ts)·사람은 도형을 조합한다.
+// 가로수·가게 앞·창문을 어디에 둘지는 world/Dressing.ts가 정하고, 청크마다 한 덩어리로 묶어 한 번에 그린다.
 // 시야 콘·시선 선·소리 파동 같은 바닥 표시는 2D 렌더러가 그린 캔버스를 바닥 바로 위 평면에 덮는다.
 // 넓은 도시(1100×450칸)는 한 번에 만들 수 없어 카메라 둘레의 16×16 청크만 만들고, 멀어진 청크는 버린다.
 // 좌표: 월드 (x, y) → Three (x, 0, y). 높이는 Three y.
@@ -105,6 +113,8 @@ export interface Frame3D {
   flash: boolean;
   /** 선택적 색채로 온기를 남길 월드 좌표 (최대 4개) */
   selectivePoints?: Vec2[];
+  /** 그날만 서는 노점 */
+  stalls?: readonly { rect: Rect; color: string }[];
 }
 
 export interface Scene3DExtras {
@@ -129,12 +139,17 @@ interface BlockGroup {
   tiles: Tile3D[];
 }
 
+interface WallGroup extends BlockGroup {
+  /** 칸마다 [바깥 색 3, 무늬 1, 바깥 면 4] — 비쳐 보이는 짝에도 옮겨 적는다 */
+  ext: Float32Array;
+}
+
 interface TreeGroup {
   trunk: THREE.InstancedMesh;
   canopy: THREE.InstancedMesh;
   /** 플레이어를 가리는 수관 (반투명) */
   ghost: THREE.InstancedMesh;
-  tiles: Vec2[];
+  tiles: DressTree[];
 }
 
 interface TileMat {
@@ -155,24 +170,23 @@ interface Piece {
   d: number;
   h: number;
   tall: boolean;
-  mat: TileMat;
 }
 
 interface Chunk3D {
   cx: number;
   cy: number;
   floor: THREE.Mesh | null;
-  blocks: BlockGroup[];
+  blocks: WallGroup[];
   pieces: Piece[];
   trees: TreeGroup | null;
-  extra: THREE.InstancedMesh[];
+  /** 소품 한 덩어리 (가로등·화단·창문·가구…) */
+  props: THREE.Mesh | null;
+  water: THREE.Mesh | null;
 }
 
 interface Roof3D {
   group: THREE.Group;
   mat: THREE.MeshStandardMaterial;
-  /** 지붕 위 소품(실외기·물탱크·난간·차양)도 지붕과 함께 투명해지게 */
-  detailMats: THREE.MeshStandardMaterial[];
   /** 플레이어를 가리는 정도 (부드럽게 바뀐다) */
   occl: number;
 }
@@ -193,6 +207,30 @@ const STRUCTURE = new Set(['wall', 'window', 'doorClosed']);
 const PERSON_TTL = 4;
 const CROWD_CAP = 180;
 const LAMP_POOL_SIZE = 6;
+const UP = new THREE.Vector3(0, 1, 0);
+const WARM_WHITE = new THREE.Color('#fff3e2');
+const NIGHT_SKY = new THREE.Color('#9fb0e8');
+/** 화면 품질 '낮음'에서 빼는 잔 장식 */
+const FINE_DETAIL = new Set(['tuft', 'tuftTall', 'flowers', 'leafLitter', 'rock', 'bank', 'poster', 'pipe']);
+/** 가구 칸 → 곁의 상호작용 종류 → 모형 */
+const FURNITURE_ROLES: Record<string, Record<string, string>> = { desk: { piano: 'piano' }, counter: { sink: 'sinkCounter', drip: 'kitchen' } };
+const BIKES = ['bikeRed', 'bikeBlue', 'bikeYellow', 'bikeGreen'];
+/** city.json props → 모형. 맨홀은 바닥 그림 그대로 */
+const PROP_MODELS: Record<string, { model: string; tint?: string }> = {
+  lamp: { model: 'lamp' },
+  bin: { model: 'bin' },
+  bike: { model: 'bikeRed' },
+  aircon: { model: 'aircon' },
+  pot: { model: 'pot' },
+  hydrant: { model: 'hydrant' },
+  recycleGreen: { model: 'recycle', tint: '#6fae7f' },
+  recycleBlue: { model: 'recycle', tint: '#6f97c4' },
+  recycleYellow: { model: 'recycle', tint: '#e3bb5c' },
+  catBowl: { model: 'catBowl' },
+  busStop: { model: 'busStop' },
+};
+/** 3D 장면이 모형으로 세우는 소품 (바닥 그림에서는 뺀다) */
+export const MODELED_PROPS: ReadonlySet<string> = new Set(Object.keys(PROP_MODELS));
 
 const POST_VERT = /* glsl */ `
   varying vec2 vUv;
@@ -327,11 +365,10 @@ export class Scene3D {
   private readonly people = new Map<string, { g: THREE.Group; seen: number }>();
   private readonly crowd: CrowdInstanced3D;
   private readonly roofs = new Map<RoofBuilding, Roof3D>();
+  private readonly styles = new Map<RoofBuilding, { color: string; pattern: WallPattern; roof: string }>();
   private readonly labels = new Map<Label3D, THREE.Sprite>();
   private readonly buses = new Map<string, THREE.Group>();
   private readonly beacons: THREE.Group[] = [];
-  private lampPosts: THREE.InstancedMesh | null = null;
-  private lampHeads: THREE.InstancedMesh | null = null;
   private readonly overlayTex: THREE.CanvasTexture;
   private readonly overlayMesh: THREE.Mesh;
   private readonly tmp = new THREE.Matrix4();
@@ -364,12 +401,21 @@ export class Scene3D {
   private readonly box = shadeByHeight(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0));
   private readonly floorGeo: THREE.PlaneGeometry;
   private readonly mats = new Map<string, TileMat>();
-  private readonly potGeo = new THREE.CylinderGeometry(0.22, 0.16, 0.38, 10).translate(0, 0.19, 0);
-  private readonly potMat: THREE.MeshStandardMaterial;
-  private leafMat: THREE.MeshStandardMaterial | null = null;
-  /** 바람 셰이더의 시간 */
-  private readonly windTime = { value: 0 };
-  private readonly leafGeo = new THREE.IcosahedronGeometry(0.42, 2);
+  /** 재질들이 함께 보는 값: 바람 시간·플레이어 자리·밤 */
+  private readonly kit = kitUniforms();
+  private readonly propMat: THREE.MeshStandardMaterial;
+  /** 키 큰 가구: Danger에서 솟고 어두워지며, 플레이어를 가리면 비친다 */
+  private readonly tallMat: THREE.MeshStandardMaterial;
+  private readonly tallGhost: THREE.MeshStandardMaterial;
+  private readonly waterMat: THREE.MeshStandardMaterial;
+  private readonly dresser: Dresser;
+  private readonly traffic: Traffic | null;
+  private readonly stalls = new Map<string, THREE.Mesh>();
+  private stallKey = '';
+  /** 0 바깥 ~ 1 실내 */
+  private inside = 0;
+  private readonly lowSun: THREE.Color;
+  private detail: 'low' | 'medium' | 'high' = 'high';
   private readonly trunkGeo: THREE.CylinderGeometry;
   private readonly canopyGeo: THREE.BufferGeometry;
   private readonly trunkMat: THREE.MeshStandardMaterial;
@@ -411,9 +457,9 @@ export class Scene3D {
     this.camera = new THREE.PerspectiveCamera(this.cfg3.fov, 1, 0.5, 400);
 
     // 빛: 하늘·바닥 반사 + 비스듬한 해 (그림자). 그늘이 너무 깊지 않게 하늘빛을 넉넉히, 해는 따뜻하고 약하게
-    this.hemi = new THREE.HemisphereLight('#fff3e8', '#bfae9f', 2.2);
+    this.hemi = new THREE.HemisphereLight(this.cfg3.light.skyColor, this.cfg3.light.groundColor, 1);
     this.scene.add(this.hemi);
-    this.sun = new THREE.DirectionalLight('#ffe7cc', 1.35);
+    this.sun = new THREE.DirectionalLight(this.cfg3.light.sunColor, 1);
     this.sun.castShadow = this.cfg3.shadows;
     this.sun.shadow.mapSize.setScalar(this.lite ? 1024 : 2048);
     this.sun.shadow.radius = this.cfg3.shadowSoftness;
@@ -447,13 +493,24 @@ export class Scene3D {
       new THREE.IcosahedronGeometry(c * 0.58, 2).translate(-c * 0.42, -c * 0.1, -c * 0.3),
       new THREE.IcosahedronGeometry(c * 0.5, 2).translate(c * 0.05, c * 0.38, -c * 0.1),
     ])!;
-    this.canopyMat = new THREE.MeshStandardMaterial({ color: this.colorOf('tree', cfg.tiles.find((t) => t.id === 'tree')?.color ?? '#4f7a4b'), roughness: 0.95 });
+    // 수관 색은 나무마다 다르다 (가로수는 길마다 한 가지 빛깔)
+    this.canopyMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.95 });
     this.trunkMat = new THREE.MeshStandardMaterial({ color: this.colorOf('trunk', '#6b4f3a'), roughness: 0.95 });
-    this.potMat = new THREE.MeshStandardMaterial({ color: this.colorOf('pot', '#b5764f'), roughness: 0.9 });
     this.canopyGhost = this.ghostOf(this.canopyMat);
     // 바람: 수관이 느리게 일렁인다 (나무마다 박자가 다르게)
     this.windy(this.canopyMat, 0.05);
     this.windy(this.canopyGhost, 0.05);
+    this.lowSun = new THREE.Color(this.cfg3.light.lowSunColor);
+    this.propMat = propMaterial(this.kit);
+    this.tallMat = propMaterial(this.kit, { cut: false });
+    this.tallGhost = this.ghostOf(this.tallMat);
+    this.tallGhost.onBeforeCompile = this.tallMat.onBeforeCompile;
+    this.tallGhost.customProgramCacheKey = this.tallMat.customProgramCacheKey;
+    this.waterMat = waterMaterial(this.kit, this.colorOf('waterDeep', '#5f9bb0'), this.colorOf('waterLight', '#a9d3d6'));
+    this.kit.uCut.value.set(this.cfg3.cutawayWidth, this.cfg3.cutawayDepth);
+    const world = buildWorld(cfg.world, cfg.tiles);
+    this.dresser = new Dresser(world, cfg.dressing, layer.rect, this.roofHeight);
+    this.traffic = this.outdoorSky ? new Traffic(this.scene, findLanes(cfg.world, map), cfg.dressing.traffic, this.kit, poolGlowTexture()) : null;
     this.buildLamps();
     this.crowd = this.buildCrowdInstanced();
 
@@ -508,8 +565,8 @@ export class Scene3D {
   }
 
   /** 디버그: 마지막 프레임의 그리기 호출 수, 삼각형 수, 올라 있는 청크 수 */
-  stats(): { calls: number; triangles: number; chunks: number } {
-    return { calls: this.lastCalls, triangles: this.lastTriangles, chunks: this.chunks.size };
+  stats(): { calls: number; triangles: number; chunks: number; cars: number } {
+    return { calls: this.lastCalls, triangles: this.lastTriangles, chunks: this.chunks.size, cars: this.traffic?.count ?? 0 };
   }
 
   resize(w: number, h: number, dpr: number): void {
@@ -527,12 +584,20 @@ export class Scene3D {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       format: THREE.RGBAFormat,
+      // 후처리를 거치면 화면의 계단 없애기가 듣지 않아 여기서 한다. 어두운 곳의 띠를 막으려 반정밀도
+      type: THREE.HalfFloatType,
+      samples: this.lite ? 2 : 4,
     });
     (this.postMat.uniforms['uTexel']!.value as THREE.Vector2).set(1 / rw, 1 / rh);
   }
 
   /** 화면 품질: 낮음은 그림자를 끄고, 보통은 그림자를 작게 */
   setQuality(q: 'low' | 'medium' | 'high'): void {
+    if (this.detail !== q) {
+      this.detail = q;
+      // 장식의 양이 달라진다: 다음 프레임에 다시 만든다
+      for (const k of [...this.chunks.keys()]) this.unload(k);
+    }
     const on = this.cfg3.shadows && q !== 'low';
     this.sun.castShadow = on;
     const size = this.lite || q === 'medium' ? 1024 : 2048;
@@ -597,7 +662,9 @@ export class Scene3D {
     }
 
     this.light(f);
-    this.windTime.value = f.time;
+    this.kit.uWind.value = f.time;
+    this.kit.uNight.value = this.outdoorSky ? 0.12 + f.night * 0.95 : 0.6;
+    this.kit.uFocus.value.set(f.focus?.x ?? 0, f.focus?.y ?? 0, f.focus ? 1 : 0);
     if (this.outdoorSky) {
       const sky = this.cfg3.sky;
       const col = new THREE.Color(sky.day).lerp(new THREE.Color(sky.dusk), Math.min(1, f.night * 2)).lerp(new THREE.Color(sky.night), Math.max(0, f.night * 2 - 1));
@@ -613,6 +680,8 @@ export class Scene3D {
     this.updateRoofs(f);
     this.updateLabels(t);
     this.updateBuses(f);
+    this.updateStalls(f.stalls ?? []);
+    this.traffic?.update({ dt: f.dt, time: f.time, night: f.night, target: t, view: 26 * (dist / c.distance), buses: f.buses, people: f.people });
     this.updateBeacons(f);
     this.updatePeople(f);
     this.overlayTex.needsUpdate = true;
@@ -662,7 +731,12 @@ export class Scene3D {
     for (const p of this.people.values()) this.disposeObject(p.g);
     for (const b of this.buses.values()) this.disposeObject(b);
     for (const b of this.beacons) this.disposeObject(b);
-    for (const m of [this.lampPosts, this.lampHeads, this.lampPools]) if (m) this.disposeObject(m);
+    if (this.lampPools) this.disposeObject(this.lampPools);
+    this.traffic?.dispose();
+    for (const m of this.stalls.values()) {
+      this.scene.remove(m);
+      m.geometry.dispose();
+    }
     for (const m of Object.values(this.crowd)) this.disposeObject(m);
     this.rt?.dispose();
     this.postGeo.dispose();
@@ -675,16 +749,18 @@ export class Scene3D {
   /** 밤: 해와 하늘빛이 줄고 창·가로등에 불이 켜진다. 가까운 가로등 6개에 실제 PointLight를 배치 */
   private light(f: Frame3D): void {
     const dim = this.cfg3.night.dim * f.night * (f.indoor ? 0.35 : 1);
-    this.hemi.intensity = 1.9 * (1 - dim);
-    this.hemi.color.set('#fff6e6').lerp(new THREE.Color('#9fb0e8'), f.night * 0.7);
+    const L = this.cfg3.light;
+    // 실내에 들어서면 빛이 부드러워진다 (문을 지날 때 툭 바뀌지 않게)
+    this.inside += ((f.indoor || !this.outdoorSky ? 1 : 0) - this.inside) * Math.min(1, f.dt * 3);
+    this.hemi.intensity = (L.sky + (L.indoorSky - L.sky) * this.inside) * (1 - dim);
+    this.hemi.color.set(L.skyColor).lerp(WARM_WHITE, this.inside * 0.7).lerp(NIGHT_SKY, f.night * 0.7);
     const dayWarm = Math.abs(Math.max(0, Math.min(1, (f.minutes - 360) / 780)) - 0.5) * 2;
-    this.sun.color.set('#ffe7cc').lerp(new THREE.Color('#ffb980'), Math.min(1, dayWarm * 0.65));
-    this.sun.intensity = 1.6 * Math.max(0, 1 - dim * 1.3);
+    this.sun.color.set(L.sunColor).lerp(this.lowSun, Math.min(1, dayWarm * dayWarm * 0.8));
+    this.sun.intensity = (L.sun + (L.indoorSun - L.sun) * this.inside) * Math.max(0, 1 - dim * 1.3) * (f.raining && !f.indoor ? 0.45 : 1);
     this.glow.intensity = this.cfg3.night.playerLight * f.night * (f.indoor ? 0.3 : 1) * 4;
     if (f.focus) this.glow.position.set(f.focus.x, 1.3, f.focus.y);
     const win = this.mats.get('window');
     if (win) win.mat.emissive.set('#ffd99a').multiplyScalar(f.night * 0.55);
-    if (this.lampHeads) (this.lampHeads.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.15 + f.night * 1.6;
     if (this.lampPools) {
       this.lampPools.visible = f.night > 0.04;
       (this.lampPools.material as THREE.MeshBasicMaterial).opacity = f.night * 0.36;
@@ -716,10 +792,7 @@ export class Scene3D {
     const lamps = this.extras.lamps.filter((p) => inRect(this.layer.rect, p.x, p.y));
     this.lampCoords = lamps;
     if (!lamps.length) return;
-    const H = 3.2;
-    this.lampPosts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.05, 0.07, H, 6).translate(0, H / 2, 0), new THREE.MeshStandardMaterial({ color: '#4a4f57', roughness: 0.6 }), lamps.length);
-    this.lampHeads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.18, 10, 8).translate(0, H + 0.05, 0), new THREE.MeshStandardMaterial({ color: '#fff4dc', emissive: '#ffcf8a', emissiveIntensity: 0.15 }), lamps.length);
-    const poolGeo = new THREE.PlaneGeometry(5.2, 5.2).rotateX(-Math.PI / 2);
+    const poolGeo = new THREE.PlaneGeometry(6.4, 6.4).rotateX(-Math.PI / 2);
     const poolMat = new THREE.MeshBasicMaterial({
       map: poolGlowTexture(),
       transparent: true,
@@ -732,14 +805,10 @@ export class Scene3D {
     this.lampPools.renderOrder = 1;
     this.lampPools.visible = false;
     lamps.forEach((p, i) => {
-      this.tmp.makeTranslation(p.x, 0, p.y - 0.6);
-      this.lampPosts!.setMatrixAt(i, this.tmp);
-      this.lampHeads!.setMatrixAt(i, this.tmp);
       this.tmp.makeTranslation(p.x, 0.03, p.y - 0.6);
       this.lampPools!.setMatrixAt(i, this.tmp);
     });
-    this.lampPosts.castShadow = true;
-    this.scene.add(this.lampPosts, this.lampHeads, this.lampPools);
+    this.scene.add(this.lampPools);
   }
 
   private buildCrowdInstanced(): CrowdInstanced3D {
@@ -801,7 +870,7 @@ export class Scene3D {
 
   private load(cx: number, cy: number): void {
     const S = this.chunkSize;
-    const ch: Chunk3D = { cx, cy, floor: null, blocks: [], pieces: [], trees: null, extra: [] };
+    const ch: Chunk3D = { cx, cy, floor: null, blocks: [], pieces: [], trees: null, props: null, water: null };
     const img = this.floorChunk(cx, cy);
     if (img) {
       // 청크 캔버스는 LRU로 버려질 수 있어 (줄여서) 복사해 둔다
@@ -830,15 +899,13 @@ export class Scene3D {
 
     const heights = this.cfg.presentation.view25d?.heights ?? {};
     const byTile = new Map<string, Tile3D[]>();
-    const trees: Vec2[] = [];
+    const water: Vec2[] = [];
     for (let y = cy * S; y < (cy + 1) * S; y++) {
       for (let x = cx * S; x < (cx + 1) * S; x++) {
         if (!inRect(this.layer.rect, x, y) || !this.map.inBounds(x, y)) continue;
         const d = this.map.def(x, y);
-        if (d.id === 'tree') {
-          trees.push({ x, y });
-          continue;
-        }
+        if (d.id === 'water') water.push({ x, y });
+        if (d.id === 'tree') continue;
         let h = heights[d.id] ?? 0;
         if (h <= 0) continue;
         if (STRUCTURE.has(d.id)) h *= this.wallScale;
@@ -847,45 +914,226 @@ export class Scene3D {
         byTile.set(d.id, list);
       }
     }
+    const batch = new Batch();
     for (const [id, tiles] of byTile) {
-      if (id === 'plant') {
-        ch.extra.push(...this.plants(tiles));
-        continue;
-      }
-      const m = this.matFor(id);
-      if (!STRUCTURE.has(id) && this.cfg3.roundness > 0) {
-        ch.pieces.push(...this.pieces(id, tiles, m));
-        continue;
-      }
-      const geo = this.box;
-      const mesh = new THREE.InstancedMesh(geo, m.mat, tiles.length);
-      mesh.castShadow = !m.glass;
-      mesh.receiveShadow = true;
-      const ghost = new THREE.InstancedMesh(geo, m.ghost, tiles.length);
-      ghost.count = 0;
-      // 비쳐 보여도 그림자는 그대로 (빛이 갑자기 바뀌지 않게)
-      ghost.castShadow = !m.glass;
-      ghost.renderOrder = 2;
-      this.scene.add(mesh, ghost);
-      ch.blocks.push({ mesh, ghost, tiles });
+      if (STRUCTURE.has(id)) ch.blocks.push(this.walls(id, tiles));
+      else this.furnish(id, tiles, batch, ch.pieces);
     }
-    if (trees.length) ch.trees = this.treesFor(trees);
+    this.worldProps(batch, cx, cy);
+    const dress = this.dresser.chunk(cx, cy, S);
+    for (const it of dress.items) {
+      if (this.detail === 'low' && FINE_DETAIL.has(it.model)) continue;
+      batch.add(streetModel(it.model), { x: it.x, y: it.h ?? 0, z: it.y, ...(it.rot ? { rot: it.rot } : {}), ...(it.scale ? { scale: it.scale } : {}), ...(it.tint ? { tint: it.tint } : {}) });
+    }
+    if (!batch.empty) {
+      ch.props = new THREE.Mesh(batch.finish(), this.propMat);
+      ch.props.castShadow = ch.props.receiveShadow = true;
+      this.scene.add(ch.props);
+    }
+    if (water.length) ch.water = this.waterFor(water);
+    if (dress.trees.length) ch.trees = this.treesFor(dress.trees);
     this.chunks.set(`${cx},${cy}`, ch);
   }
 
-  /** 붙어 있는 같은 높이의 칸을 직사각형으로 묶는다 (가로로 늘린 뒤 아래로). 가구 위 소품도 같이 얹는다 */
-  private pieces(id: string, tiles: Tile3D[], m: TileMat): Piece[] {
+  /** 벽·창·닫힌 문: 칸마다 상자 하나. 건물마다 바깥 색과 무늬가 다르다 */
+  private walls(id: string, tiles: Tile3D[]): WallGroup {
+    const m = this.matFor(id);
+    const n = tiles.length;
+    const ext = new Float32Array(n * 8);
+    tiles.forEach((t, i) => {
+      const b = this.extras.roofs.find((r) => r.outer.some((o) => inRect(o, t.x, t.y)));
+      const style = b ? this.styleOf(b) : null;
+      const c = linear(style?.color ?? this.colorOf('stone', '#d8cfc2'));
+      ext.set([c.r, c.g, c.b, WALL_PATTERNS[style?.pattern ?? 'panel']], i * 8);
+      if (id !== 'window') ext.set([[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => (this.outdoorSky && this.dresser.outdoor(t.x + dx!, t.y + dy!) ? 1 : 0)), i * 8 + 4);
+    });
+    const make = (mat: THREE.Material) => {
+      const geo = this.box.clone();
+      const buf = new THREE.InstancedInterleavedBuffer(new Float32Array(n * 8), 8);
+      geo.setAttribute('aExt', new THREE.InterleavedBufferAttribute(buf, 3, 0));
+      geo.setAttribute('aPat', new THREE.InterleavedBufferAttribute(buf, 1, 3));
+      geo.setAttribute('aSides', new THREE.InterleavedBufferAttribute(buf, 4, 4));
+      const im = new THREE.InstancedMesh(geo, mat, n);
+      im.userData['ext'] = buf;
+      im.frustumCulled = false;
+      this.scene.add(im);
+      return im;
+    };
+    const mesh = make(m.mat);
+    (mesh.userData['ext'] as THREE.InstancedInterleavedBuffer).array.set(ext);
+    mesh.castShadow = !m.glass;
+    mesh.receiveShadow = true;
+    const ghost = make(m.ghost);
+    ghost.count = 0;
+    // 비쳐 보여도 그림자는 그대로 (빛이 갑자기 바뀌지 않게)
+    ghost.castShadow = !m.glass;
+    ghost.renderOrder = 2;
+    return { mesh, ghost, tiles, ext };
+  }
+
+  /** 건물의 벽 색·무늬·지붕 색 (자리로 정해져 언제나 같다) */
+  private styleOf(b: RoofBuilding): { color: string; pattern: WallPattern; roof: string } {
+    let st = this.styles.get(b);
+    if (!st) {
+      const o = b.outer[0]!;
+      const d = this.cfg.dressing;
+      const w = d.walls[Math.floor(cellHash(o[0], o[1], d.seed + 5) * d.walls.length)]!;
+      st = { color: w.color, pattern: w.pattern, roof: d.roofs[Math.floor(cellHash(o[0], o[1], d.seed + 6) * d.roofs.length)]! };
+      this.styles.set(b, st);
+    }
+    return st;
+  }
+
+  /** 물: 칸을 한 장으로 잇고, 뭍에 닿은 꼭짓점은 밝게 (얕은 물) */
+  private waterFor(tiles: Vec2[]): THREE.Mesh {
+    const n = tiles.length;
+    const pos = new Float32Array(n * 12);
+    const col = new Float32Array(n * 12);
+    const nrm = new Float32Array(n * 12);
+    const idx = new Uint32Array(n * 6);
+    const wet = (x: number, y: number) => this.map.inBounds(x, y) && this.map.def(x, y).id === 'water';
+    tiles.forEach((t, i) => {
+      [[0, 0], [1, 0], [0, 1], [1, 1]].forEach(([dx, dy], k) => {
+        const x = t.x + dx!;
+        const y = t.y + dy!;
+        const j = (i * 4 + k) * 3;
+        pos.set([x, 0.012, y], j);
+        nrm[j + 1] = 1;
+        const land = 4 - [wet(x - 1, y - 1), wet(x, y - 1), wet(x - 1, y), wet(x, y)].filter(Boolean).length;
+        col.fill(Math.min(1, land / 2), j, j + 3);
+      });
+      idx.set([0, 2, 1, 1, 2, 3].map((v) => v + i * 4), i * 6);
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    const m = new THREE.Mesh(g, this.waterMat);
+    m.receiveShadow = true;
+    this.scene.add(m);
+    return m;
+  }
+
+  /** 월드 데이터의 소품(city.json props): 가로등·정류장·자전거·화분·휴지통 */
+  private worldProps(batch: Batch, cx: number, cy: number): void {
+    const S = this.chunkSize;
+    for (const p of this.cfg.world.props ?? []) {
+      const [x, y] = p.at;
+      if (Math.floor(x / S) !== cx || Math.floor(y / S) !== cy || !inRect(this.layer.rect, x, y)) continue;
+      const def = PROP_MODELS[p.kind];
+      if (!def) continue;
+      const model = p.kind === 'bike' ? BIKES[Math.floor(x * 7 + y) % BIKES.length]! : def.model;
+      // 2D의 회전은 화면 시계 방향, 3D는 반대
+      const rot = p.kind === 'lamp' ? Math.PI : p.kind === 'busStop' ? (p.rot ? 0 : Math.PI) : -(p.rot ?? 0);
+      batch.add(streetModel(model), { x, y: 0, z: y, rot, ...(def.tint ? { tint: def.tint } : {}) });
+    }
+  }
+
+  /** 그날만 서는 노점 */
+  private updateStalls(list: readonly { rect: Rect; color: string }[]): void {
+    const key = list.map((s) => `${s.rect.join(',')}${s.color}`).join('|');
+    if (key === this.stallKey) return;
+    this.stallKey = key;
+    for (const m of this.stalls.values()) {
+      this.scene.remove(m);
+      m.geometry.dispose();
+    }
+    this.stalls.clear();
+    for (const s of list) {
+      const [x, y, w, d] = s.rect;
+      if (!inRect(this.layer.rect, x, y)) continue;
+      const b = new Batch();
+      b.add(stallModel(w, d, s.color), { x: x + w / 2, y: 0, z: y + d / 2 });
+      const mesh = new THREE.Mesh(b.finish(), this.propMat);
+      mesh.castShadow = mesh.receiveShadow = true;
+      this.scene.add(mesh);
+      this.stalls.set(`${x},${y}`, mesh);
+    }
+  }
+
+  /** 가구: 낮은 것은 소품 덩어리에, 키 큰 것은 따로 (솟고 비쳐 보여야 해서) */
+  private furnish(id: string, tiles: Tile3D[], batch: Batch, pieces: Piece[]): void {
+    const solid = FURNITURE.has(id);
+    for (const r of this.rects(tiles)) {
+      const cx = r.x + r.w / 2;
+      const cz = r.y + r.d / 2;
+      if (id === 'bench') {
+        const long = r.w >= r.d;
+        const n = Math.max(1, Math.round(Math.max(r.w, r.d) / 2));
+        const len = Math.max(r.w, r.d) / n;
+        for (let i = 0; i < n; i++) {
+          const o = (i + 0.5) * len - Math.max(r.w, r.d) / 2;
+          batch.add(streetModel('bench'), { x: long ? cx + o : cx, y: 0, z: long ? cz : cz + o, rot: long ? 0 : Math.PI / 2, scale: [Math.min(1.1, len / 1.75), 1, 1] });
+        }
+        continue;
+      }
+      if (!solid) continue;
+      const open = [this.edgeOpen(r, 0, 1), this.edgeOpen(r, 1, 0), this.edgeOpen(r, 0, -1), this.edgeOpen(r, -1, 0)] as const;
+      const face = this.faceOf(id, r, open);
+      const { model, rot } = furnitureModel({ id: this.roleOf(id, r), w: r.w, d: r.d, h: r.h, seed: Math.imul(r.x, 7919) + Math.imul(r.y, 104729), face, open: open.map((o) => o >= 0.5) as [boolean, boolean, boolean, boolean], chairs: true });
+      if (!r.tall) {
+        batch.add(model, { x: cx, y: 0, z: cz, rot });
+        continue;
+      }
+      const one = new Batch();
+      one.add(model, { x: 0, y: 0, z: 0, rot });
+      const mesh = new THREE.Mesh(one.finish(), this.tallMat);
+      mesh.position.set(cx, 0, cz);
+      mesh.castShadow = mesh.receiveShadow = true;
+      this.scene.add(mesh);
+      pieces.push({ mesh, x: r.x, y: r.y, w: r.w, d: r.d, h: r.h, tall: r.tall });
+    }
+  }
+
+  /** 쓰임이 정해진 가구: 건반이 놓인 책상, 세면대, 주방 (가까운 상호작용으로 안다) */
+  private roleOf(id: string, r: { x: number; y: number; w: number; d: number }): string {
+    const roles = FURNITURE_ROLES[id];
+    if (!roles) return id;
+    for (const it of this.cfg.world.interactables) {
+      const role = roles[it.kind];
+      if (role && it.at[0] > r.x - 0.6 && it.at[0] < r.x + r.w + 0.6 && it.at[1] > r.y - 1.2 && it.at[1] < r.y + r.d + 1.2) return role;
+    }
+    return id;
+  }
+
+  /** 가장자리 가운데 걸을 수 있는 칸의 비율 */
+  private edgeOpen(r: { x: number; y: number; w: number; d: number }, dx: number, dy: number): number {
+    let n = 0;
+    let ok = 0;
+    const along = dy !== 0 ? r.w : r.d;
+    for (let i = 0; i < along; i++) {
+      const x = dy !== 0 ? r.x + i : dx > 0 ? r.x + r.w : r.x - 1;
+      const y = dy !== 0 ? (dy > 0 ? r.y + r.d : r.y - 1) : r.y + i;
+      n++;
+      if (this.map.walkable(x, y)) ok++;
+    }
+    return n ? ok / n : 0;
+  }
+
+  /** 사람이 쓰는 쪽: 긴 변 가운데 트인 쪽 (남쪽 먼저: 카메라가 앞면을 본다) */
+  private faceOf(id: string, r: { w: number; d: number }, open: readonly number[]): Face {
+    const long: Face[] = r.w >= r.d ? [0, 2] : [1, 3];
+    const short: Face[] = r.w >= r.d ? [1, 3] : [0, 2];
+    const square = r.w === r.d;
+    const order: Face[] = square ? [0, 1, 3, 2] : id === 'bookshelf' || id === 'vending' || id === 'washer' || id === 'appliance' || id === 'sofa' ? [...long, ...short] : long;
+    let best = order[0]!;
+    for (const f of order) if (open[f]! > open[best]! + 0.05) best = f;
+    return best;
+  }
+
+  /** 붙어 있는 같은 높이의 칸을 직사각형으로 묶는다 (가로로 늘린 뒤 아래로) */
+  private rects(tiles: Tile3D[]): { x: number; y: number; w: number; d: number; h: number; tall: boolean }[] {
     const at = new Map<string, Tile3D>();
     for (const t of tiles) at.set(`${t.x},${t.y}`, t);
     const used = new Set<string>();
-    const out: Piece[] = [];
+    const out: { x: number; y: number; w: number; d: number; h: number; tall: boolean }[] = [];
     const sorted = [...tiles].sort((a, b) => a.y - b.y || a.x - b.x);
     const same = (x: number, y: number, h: number) => {
       const k = `${x},${y}`;
       const t = at.get(k);
       return !!t && t.h === h && !used.has(k);
     };
-    const r = this.cfg3.roundness;
     for (const t of sorted) {
       if (used.has(`${t.x},${t.y}`)) continue;
       let w = 1;
@@ -893,15 +1141,7 @@ export class Scene3D {
       let d = 1;
       while ([...Array(w).keys()].every((i) => same(t.x + i, t.y + d, t.h))) d++;
       for (let j = 0; j < d; j++) for (let i = 0; i < w; i++) used.add(`${t.x + i},${t.y + j}`);
-      const geo = shadeByHeight(new RoundedBoxGeometry(w - 0.06, 1, d - 0.06, 2, Math.min(r, (Math.min(w, d) - 0.06) / 2 - 0.001)).translate(0, 0.5, 0));
-      const mesh = new THREE.Mesh(geo, m.mat);
-      mesh.position.set(t.x + w / 2, 0, t.y + d / 2);
-      mesh.scale.y = t.h;
-      mesh.castShadow = !m.glass;
-      mesh.receiveShadow = true;
-      addFurnitureProps(mesh, id, w, d, t.h);
-      this.scene.add(mesh);
-      out.push({ mesh, x: t.x, y: t.y, w, d, h: t.h, tall: t.tall, mat: m });
+      out.push({ x: t.x, y: t.y, w, d, h: t.h, tall: t.tall });
     }
     return out;
   }
@@ -909,16 +1149,10 @@ export class Scene3D {
   private unload(key: string): void {
     const ch = this.chunks.get(key);
     if (!ch) return;
-    for (const pc of ch.pieces) {
-      this.scene.remove(pc.mesh);
-      pc.mesh.geometry.dispose();
-      pc.mesh.traverse((c) => {
-        if (c === pc.mesh) return;
-        const m = c as THREE.Mesh;
-        m.geometry?.dispose();
-        const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
-        for (const x of mats) x.dispose();
-      });
+    for (const m of [...ch.pieces.map((p) => p.mesh), ch.props, ch.water]) {
+      if (!m) continue;
+      this.scene.remove(m);
+      m.geometry.dispose();
     }
     if (ch.floor) {
       const m = ch.floor.material as THREE.MeshStandardMaterial;
@@ -926,12 +1160,13 @@ export class Scene3D {
       m.dispose();
       this.scene.remove(ch.floor);
     }
-    // 공유 도형·재질은 남기고 인스턴스 버퍼만 버린다
+    // 공유 도형·재질은 남기고 인스턴스 버퍼만 버린다 (벽 상자는 청크마다 따로다)
     for (const b of ch.blocks) {
-      this.dropInstanced(b.mesh);
-      this.dropInstanced(b.ghost);
+      for (const m of [b.mesh, b.ghost]) {
+        this.dropInstanced(m);
+        m.geometry.dispose();
+      }
     }
-    for (const m of ch.extra) this.dropInstanced(m);
     if (ch.trees) {
       this.dropInstanced(ch.trees.trunk);
       this.dropInstanced(ch.trees.canopy);
@@ -957,7 +1192,9 @@ export class Scene3D {
       opacity: glass ? 0.5 : 1,
       vertexColors: true,
     });
-    m = { mat, ghost: this.ghostOf(mat), base: mat.color.clone(), tall: !!def.tall && !glass, glass };
+    const ghost = this.ghostOf(mat);
+    if (STRUCTURE.has(id)) for (const x of [mat, ghost]) patchWall(x);
+    m = { mat, ghost, base: mat.color.clone(), tall: !!def.tall && !glass, glass };
     this.mats.set(id, m);
     return m;
   }
@@ -967,7 +1204,7 @@ export class Scene3D {
    * amp는 칸 단위 최대 흔들림 (그림자는 흔들리지 않는다: 가볍게)
    */
   private windy(m: THREE.MeshStandardMaterial, amp: number): void {
-    const u = this.windTime;
+    const u = this.kit.uWind;
     m.onBeforeCompile = (sh) => {
       sh.uniforms['uWind'] = u;
       sh.vertexShader =
@@ -1001,40 +1238,15 @@ export class Scene3D {
     return g;
   }
 
-  private plants(tiles: Tile3D[]): THREE.InstancedMesh[] {
-    if (!this.leafMat) {
-      this.leafMat = new THREE.MeshStandardMaterial({ color: this.colorOf('plant', this.cfg.tiles.find((t) => t.id === 'plant')?.color ?? '#6a9a5b'), roughness: 0.95 });
-      this.windy(this.leafMat, 0.015);
-    }
-    const leafMat = this.leafMat;
-    const pot = new THREE.InstancedMesh(this.potGeo, this.potMat, tiles.length);
-    const leaf = new THREE.InstancedMesh(this.leafGeo, leafMat, tiles.length);
-    tiles.forEach((t, i) => {
-      this.tmp.makeTranslation(t.x + 0.5, 0, t.y + 0.5);
-      pot.setMatrixAt(i, this.tmp);
-      this.tmp.makeTranslation(t.x + 0.5, 0.38 + t.h * 0.45, t.y + 0.5);
-      leaf.setMatrixAt(i, this.tmp);
-    });
-    for (const m of [pot, leaf]) {
-      m.castShadow = true;
-      this.scene.add(m);
-    }
-    return [pot, leaf];
-  }
-
   /** 나무: 줄기 + 둥근 수관. 칸마다 조금씩 크기·색이 다르다 */
-  private treesFor(tiles: Vec2[]): TreeGroup {
+  private treesFor(tiles: DressTree[]): TreeGroup {
     const trunk = new THREE.InstancedMesh(this.trunkGeo, this.trunkMat, tiles.length);
     const canopy = new THREE.InstancedMesh(this.canopyGeo, this.canopyMat, tiles.length);
-    const col = new THREE.Color();
-    tiles.forEach((t, i) => {
-      const hsh = ((t.x * 73856093) ^ (t.y * 19349663)) >>> 0;
-      col.setHSL(0, 0, 0.8 + (hsh % 6) * 0.04);
-      canopy.setColorAt(i, col);
-    });
+    tiles.forEach((t, i) => canopy.setColorAt(i, linear(t.tint)));
     trunk.castShadow = canopy.castShadow = true;
     canopy.receiveShadow = true;
     const ghost = new THREE.InstancedMesh(this.canopyGeo, this.canopyGhost, tiles.length);
+    tiles.forEach((t, i) => ghost.setColorAt(i, linear(t.tint)));
     ghost.count = 0;
     ghost.castShadow = true;
     ghost.renderOrder = 2;
@@ -1052,6 +1264,8 @@ export class Scene3D {
       if (m.tall) m.mat.color.copy(m.base).multiplyScalar(1 - 0.4 * f.closeIn);
       m.ghost.color.copy(m.mat.color);
     }
+    this.tallMat.color.setScalar(1 - 0.4 * f.closeIn);
+    this.tallGhost.color.copy(this.tallMat.color);
     if (key === this.blockKey && !built) return;
     this.blockKey = key;
     const c = this.cfg3;
@@ -1066,37 +1280,41 @@ export class Scene3D {
           this.tmp.makeScale(1, h, 1).setPosition(t.x + 0.5, 0, t.y + 0.5);
           // 사람 키를 넘는 것만 가린다고 본다 (낮은 책상·침대는 그대로)
           if (h > 0.8 && inFront(t.x, t.y, c.cutawayDepth + Math.max(0, h - 1.35) * 0.7)) {
+            (b.ghost.userData['ext'] as THREE.InstancedInterleavedBuffer).array.set(b.ext.subarray(i * 8, i * 8 + 8), n * 8);
             b.ghost.setMatrixAt(n++, this.tmp);
             b.mesh.setMatrixAt(i, hidden);
           } else b.mesh.setMatrixAt(i, this.tmp);
         });
         b.ghost.count = n;
+        if (n) (b.ghost.userData['ext'] as THREE.InstancedInterleavedBuffer).needsUpdate = true;
         b.mesh.instanceMatrix.needsUpdate = true;
         b.ghost.instanceMatrix.needsUpdate = true;
       }
       for (const pc of ch.pieces) {
         const h = pc.tall ? pc.h * grow : pc.h;
-        pc.mesh.scale.y = h;
+        pc.mesh.scale.y = pc.tall ? grow : 1;
         const hidesMe = !!p && h > 0.8 && pc.y + pc.d > p.y && pc.y < p.y + c.cutawayDepth + Math.max(0, h - 1.35) * 0.7 && pc.x + pc.w > p.x - c.cutawayWidth && pc.x < p.x + c.cutawayWidth;
-        pc.mesh.material = hidesMe ? pc.mat.ghost : pc.mat.mat;
+        pc.mesh.material = hidesMe ? this.tallGhost : this.tallMat;
         pc.mesh.renderOrder = hidesMe ? 2 : 0;
       }
       if (ch.trees) {
         const { trunk, canopy, ghost, tiles } = ch.trees;
         let n = 0;
         tiles.forEach((t, i) => {
-          const hsh = ((t.x * 73856093) ^ (t.y * 19349663)) >>> 0;
-          const s = 0.85 + (hsh % 5) * 0.08;
-          this.tmp.makeScale(1, s, 1).setPosition(t.x + 0.5, 0, t.y + 0.5);
+          const s = t.scale;
+          this.q.setFromAxisAngle(UP, (t.x * 1.7 + t.y * 2.3) % 6.28);
+          this.tmp.makeScale(1, s, 1).setPosition(t.x, 0, t.y);
           trunk.setMatrixAt(i, this.tmp);
-          this.tmp.makeScale(s, s * 0.85, s).setPosition(t.x + 0.5 + ((hsh >>> 4) % 5) * 0.06 - 0.12, tr.trunk * s + tr.canopy * 0.55 * s, t.y + 0.5);
+          this.tmp.compose(this.pos3.set(t.x, tr.trunk * s + tr.canopy * 0.55 * s, t.y), this.q, this.scl3.set(s, s * 0.88, s));
           // 플레이어를 가리는 수관은 비쳐 보이게 (밑을 지나도 내가 보인다)
-          if (inFront(t.x, t.y, (tr.trunk + tr.canopy * 2) * 0.75)) {
+          if (inFront(t.x - 0.5, t.y - 0.5, (tr.trunk + tr.canopy * 2) * 0.75)) {
+            ghost.setColorAt(n, linear(t.tint));
             ghost.setMatrixAt(n++, this.tmp);
             canopy.setMatrixAt(i, hidden);
           } else canopy.setMatrixAt(i, this.tmp);
         });
         ghost.count = n;
+        if (ghost.instanceColor) ghost.instanceColor.needsUpdate = true;
         trunk.instanceMatrix.needsUpdate = true;
         canopy.instanceMatrix.needsUpdate = true;
         ghost.instanceMatrix.needsUpdate = true;
@@ -1134,11 +1352,6 @@ export class Scene3D {
       roof.mat.opacity = a;
       roof.mat.transparent = a < 0.98;
       roof.mat.depthWrite = a >= 0.98;
-      for (const dm of roof.detailMats) {
-        dm.opacity = a;
-        dm.transparent = a < 0.98;
-        dm.depthWrite = a >= 0.98;
-      }
       roof.group.traverse((ch) => {
         if ((ch as THREE.Mesh).isMesh) ch.castShadow = a > 0.9;
       });
@@ -1147,77 +1360,18 @@ export class Scene3D {
   }
 
   private makeRoof(b: RoofBuilding): Roof3D {
-    const th = this.cfg3.roof.thickness;
-    const baseCol = new THREE.Color(b.color).lerp(new THREE.Color('#fff4ea'), 0.3);
-    const mat = new THREE.MeshStandardMaterial({ color: baseCol, roughness: 0.95 });
-    const parapetMat = new THREE.MeshStandardMaterial({ color: baseCol.clone().multiplyScalar(0.84), roughness: 0.95 });
-    const acMat = new THREE.MeshStandardMaterial({ color: '#d2d6dc', roughness: 0.72 });
-    const ventMat = new THREE.MeshStandardMaterial({ color: '#454a52', roughness: 0.8 });
-    const tankMat = new THREE.MeshStandardMaterial({ color: '#c7d2dc', roughness: 0.65, metalness: 0.1 });
-    const detailMats: THREE.MeshStandardMaterial[] = [parapetMat, acMat, ventMat, tankMat];
+    const st = this.styleOf(b);
     const group = new THREE.Group();
-    const topY = this.roofHeight + th;
-    for (const r of b.outer) {
-      const [rx, ry, rw, rd] = r;
-      const m = new THREE.Mesh(new RoundedBoxGeometry(rw + 0.2, th, rd + 0.2, 2, Math.min(th / 2 - 0.001, 0.12)), mat);
-      m.position.set(rx + rw / 2, this.roofHeight + th / 2, ry + rd / 2);
-      m.castShadow = m.receiveShadow = true;
-      group.add(m);
-
-      // 낮은 난간(파라펫) 테두리
-      const ph = 0.22;
-      const pt = 0.18;
-      const edgeH = new THREE.BoxGeometry(rw + 0.2, ph, pt);
-      const edgeV = new THREE.BoxGeometry(pt, ph, rd + 0.2);
-      for (const s of [-1, 1]) {
-        const eh = new THREE.Mesh(edgeH, parapetMat);
-        eh.position.set(rx + rw / 2, topY + ph / 2 - 0.02, ry + rd / 2 + s * (rd / 2 + 0.01));
-        eh.castShadow = eh.receiveShadow = true;
-        const ev = new THREE.Mesh(edgeV, parapetMat);
-        ev.position.set(rx + rw / 2 + s * (rw / 2 + 0.01), topY + ph / 2 - 0.02, ry + rd / 2);
-        ev.castShadow = ev.receiveShadow = true;
-        group.add(eh, ev);
-      }
-
-      // 결정적 해시 기반 실외기(AC) & 물탱크
-      const hsh = Math.imul(Math.floor(rx) * 73856093 ^ Math.floor(ry) * 19349663, 2654435761) >>> 0;
-      if (rw >= 3.5 && rd >= 3.5) {
-        const acCount = rw >= 7 ? 2 : 1;
-        for (let i = 0; i < acCount; i++) {
-          const ax = rx + 1.0 + ((hsh >>> (i * 5)) % Math.max(1, Math.floor(rw - 2)));
-          const az = ry + 1.0 + ((hsh >>> (i * 5 + 3)) % Math.max(1, Math.floor(rd - 2)));
-          const ac = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.52, 0.55), acMat);
-          ac.position.set(ax, topY + 0.26, az);
-          ac.castShadow = true;
-          const vent = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.06, 10).rotateX(Math.PI / 2), ventMat);
-          vent.position.set(ax, topY + 0.27, az + 0.28);
-          group.add(ac, vent);
-        }
-      }
-      if (rw >= 6 && rd >= 6 && hsh % 3 !== 0) {
-        const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.72, 1.05, 12), tankMat);
-        tank.position.set(rx + rw - 1.5, topY + 0.52, ry + 1.5);
-        tank.castShadow = true;
-        group.add(tank);
-      }
-      // 건물 앞쪽 가게 간판이 있으면 작은 줄무늬 차양(어닝) 추가
-      for (const lbl of this.extras.labels) {
-        if (!lbl.color || !inRect(r, lbl.x, lbl.y)) continue;
-        const awMat = new THREE.MeshStandardMaterial({ color: lbl.color, roughness: 0.8 });
-        const awStripe = new THREE.MeshStandardMaterial({ color: '#fbf5e6', roughness: 0.85 });
-        detailMats.push(awMat, awStripe);
-        const aw = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.1, 0.85), awMat);
-        aw.position.set(Math.max(rx + 1.6, Math.min(rx + rw - 1.6, lbl.x)), this.roofHeight * 0.78, ry + rd + 0.36);
-        aw.rotation.x = 0.28;
-        aw.castShadow = true;
-        const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.82, 0.12, 0.24), awStripe);
-        stripe.position.set(aw.position.x, aw.position.y - 0.05, aw.position.z + 0.2);
-        stripe.rotation.x = 0.28;
-        group.add(aw, stripe);
-      }
-    }
+    // 옥탑·물탱크가 간판 뒤로 가지 않게, 간판 둘레는 비워 둔다
+    const signs = this.extras.labels.filter((l) => b.outer.some((r) => inRect(r, l.x, l.y)));
+    const free = (x: number, y: number) => signs.every((l) => Math.abs(l.x - x) > 3 || Math.abs(l.y - y) > 2);
+    const mat = propMaterial(this.kit, { cut: false });
+    const mesh = new THREE.Mesh(roofGeometry(b.outer, st.roof, this.cfg.dressing, this.cfg3.roof.thickness, free), mat);
+    mesh.position.y = this.roofHeight;
+    mesh.castShadow = mesh.receiveShadow = true;
+    group.add(mesh);
     this.scene.add(group);
-    const roof: Roof3D = { group, mat, detailMats, occl: 0 };
+    const roof: Roof3D = { group, mat, occl: 0 };
     this.roofs.set(b, roof);
     return roof;
   }
@@ -1435,40 +1589,26 @@ function poolGlowTexture(): THREE.CanvasTexture {
   return lampPoolTex;
 }
 
-/** 가구 윗면에 얹는 작은 소품 (mesh의 scale.y를 역보정해 납작해지지 않게) */
-function addFurnitureProps(mesh: THREE.Mesh, id: string, w: number, d: number, h: number): void {
-  const invY = 1 / Math.max(0.05, h);
-  const add = (geo: THREE.BufferGeometry, color: string, x: number, yOff: number, z: number, emissive?: string) => {
-    const m = new THREE.MeshStandardMaterial({ color, roughness: 0.8 });
-    if (emissive) {
-      m.emissive.set(emissive);
-      m.emissiveIntensity = 0.7;
-    }
-    const o = new THREE.Mesh(geo, m);
-    o.position.set(x, 1 + yOff * invY, z);
-    o.scale.set(1, invY, 1);
-    mesh.add(o);
-  };
-  if (id === 'bed') {
-    const pCount = w >= 2 ? 2 : 1;
-    for (let i = 0; i < pCount; i++) {
-      const px = (i - (pCount - 1) / 2) * 0.72;
-      add(new RoundedBoxGeometry(0.55, 0.14, 0.34, 2, 0.05), '#fbf6ee', px, 0.07, -d / 2 + 0.36);
-    }
-    add(new THREE.BoxGeometry(w - 0.12, 0.06, Math.max(0.3, d * 0.48)), '#9bb4c9', 0, 0.03, d * 0.18);
-  } else if (id === 'desk') {
-    add(new THREE.BoxGeometry(Math.min(0.65, w * 0.55), 0.38, 0.05), '#2f343e', 0, 0.24, -0.14, '#5a8ab8');
-    add(new THREE.BoxGeometry(0.14, 0.05, 0.12), '#3b4048', 0, 0.025, -0.14);
-    if (w >= 2) {
-      add(new THREE.CylinderGeometry(0.1, 0.12, 0.22, 8), '#e6c278', w / 2 - 0.38, 0.12, -0.12, '#ffdfa0');
-    }
-  } else if (id === 'counter' && w >= 2) {
-    add(new THREE.BoxGeometry(0.42, 0.34, 0.34), '#7a7e86', -w / 2 + 0.48, 0.17, 0);
-  } else if (id === 'vending') {
-    add(new THREE.BoxGeometry(w * 0.65, 0.42, 0.04), '#dbeeff', 0, -h * 0.36, d / 2 + 0.01, '#b8e0ff');
-  } else if (id === 'grill') {
-    add(new THREE.CylinderGeometry(Math.min(w, d) * 0.28, Math.min(w, d) * 0.3, 0.06, 14), '#303238', 0, 0.03, 0);
+/** 그날만 서는 노점: 줄무늬 천막 아래 물건이 놓인 좌판 */
+function stallModel(w: number, d: number, color: string): Model {
+  const b = new ModelBuilder();
+  for (const x of [-w / 2 + 0.1, w / 2 - 0.1]) {
+    b.cyl('#e9e3d6', 0.035, 0.035, 2.05, [x, 0, -d / 2 + 0.15], 6);
+    b.cyl('#e9e3d6', 0.035, 0.035, 1.75, [x, 0, d / 2 - 0.1], 6);
   }
+  b.box('#c9a27e', [w - 0.2, 0.62, 0.62], [0, 0, d / 2 - 0.42]);
+  b.soft('#f3ece0', [w - 0.1, 0.06, 0.74], [0, 0.62, d / 2 - 0.42], 0.02);
+  const goods = ['#e2694f', '#f2c14e', '#9fce86', '#7fb0dd', '#f7f2e8'];
+  for (let i = 0; i < w * 3 - 1; i++) b.soft(goods[(i * 7) % 5]!, [0.22, 0.14 + (i % 3) * 0.04, 0.2], [-w / 2 + 0.36 + i * 0.32, 0.68, d / 2 - 0.55 + (i % 2) * 0.24], 0.04);
+  const n = Math.max(4, Math.round(w * 2));
+  const deep = d + 0.35;
+  for (let i = 0; i < n; i++) {
+    const x = -w / 2 + ((i + 0.5) * w) / n;
+    b.box(i % 2 ? '#fbf5e6' : color, [w / n, 0.05, deep], [x, 1.92, 0.05], { rot: [0.15, 0, 0], flat: true });
+    b.box(i % 2 ? '#fbf5e6' : color, [w / n, 0.2, 0.03], [x, 1.62, deep / 2 + 0.05], { flat: true });
+  }
+  b.ball('#fff2cf', 0.09, [0, 1.62, d / 2 - 0.4], { glow: 3, flat: true });
+  return b.build();
 }
 
 // ───────────────────────── 사람 모형 (도형 조합) ─────────────────────────

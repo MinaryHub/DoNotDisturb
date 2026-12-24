@@ -695,6 +695,16 @@ export function paintFloor(g: CanvasRenderingContext2D, d: TileDef, n: TileNeigh
       }
       // 타일: 줄눈 + 위·왼쪽 모서리 반사
       const big = d.id === 'plaza';
+      if (big) {
+        // 광장: 판석마다 조금씩 다른 빛깔, 여덟 칸마다 짙은 띠
+        const k = hash2(tx >> 1, ty >> 1, 13) % 7;
+        g.fillStyle = shade(d.color, (k - 3) * 0.018);
+        g.fillRect(x, y, 1.02, 1.02);
+        if (tx % 8 === 0 || ty % 8 === 0) {
+          g.fillStyle = 'rgba(120, 88, 66, 0.16)';
+          g.fillRect(x, y, 1.02, 1.02);
+        }
+      }
       if (!big || tx % 2 === 1) {
         g.fillStyle = a;
         g.fillRect(x + 0.965, y, 0.04, 1.02);
@@ -779,8 +789,10 @@ export function paintFloor(g: CanvasRenderingContext2D, d: TileDef, n: TileNeigh
         }
         break;
       }
-      g.fillStyle = a;
-      for (let i = 0; i < 3; i++) g.fillRect(x + 0.12 + i * 0.3, y + 0.1, 0.14, 0.8);
+      if (d.id !== 'crosswalk') {
+        g.fillStyle = a;
+        for (let i = 0; i < 3; i++) g.fillRect(x + 0.12 + i * 0.3, y + 0.1, 0.14, 0.8);
+      }
       if (d.push) {
         // 무빙워크: 홈이 파인 판
         g.fillStyle = 'rgba(0,0,0,0.08)';
@@ -795,6 +807,11 @@ export function paintFloor(g: CanvasRenderingContext2D, d: TileDef, n: TileNeigh
           const k = hash2(tx, ty, 40 + i);
           g.fillStyle = k % 2 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.07)';
           g.fillRect(x + (k % 97) / 100, y + ((k >>> 8) % 97) / 100, 0.035, 0.035);
+        }
+        // 덧댄 자국과 바퀴 자국
+        if (hash2(tx >> 2, ty >> 1, 44) % 19 === 0) {
+          g.fillStyle = 'rgba(30, 30, 38, 0.10)';
+          g.fillRect(x, y, 1.02, 1.02);
         }
         // 연석: 보도와 맞닿은 쪽
         const curb = (t: TileDef) => t.id !== 'road' && t.id !== 'crosswalk';
@@ -816,11 +833,26 @@ export function paintFloor(g: CanvasRenderingContext2D, d: TileDef, n: TileNeigh
   }
 }
 
+/** 횡단보도: 차가 가는 방향으로 긴 흰 띠. alongX = 찻길이 가로로 뻗음 */
+export function paintCrosswalk(g: CanvasRenderingContext2D, x: number, y: number, alongX: boolean): void {
+  g.fillStyle = 'rgba(247, 243, 234, 0.9)';
+  if (alongX) g.fillRect(x, y + 0.2, 1.02, 0.56);
+  else g.fillRect(x + 0.2, y, 0.56, 1.02);
+}
+
+/** 횡단보도 앞 노란 점자블록 (보도 쪽) */
+export function paintTactile(g: CanvasRenderingContext2D, x: number, y: number): void {
+  g.fillStyle = '#e8bb52';
+  g.fillRect(x + 0.03, y + 0.03, 0.94, 0.94);
+  g.fillStyle = 'rgba(255, 236, 170, 0.85)';
+  for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) circle(g, x + 0.17 + i * 0.22, y + 0.17 + j * 0.22, 0.055);
+}
+
 /**
  * 바닥에 내려앉는 그늘과 빛: 벽 아래·옆 그늘(앰비언트 오클루전), 가구 그림자, 창으로 드는 볕, 책상 앞 의자.
  * indoor: 실내 바닥인지 (창 볕·의자)
  */
-export function paintFloorLight(g: CanvasRenderingContext2D, d: TileDef, n: TileNeighbors, x: number, y: number, tx: number, ty: number, indoor: boolean): void {
+export function paintFloorLight(g: CanvasRenderingContext2D, d: TileDef, n: TileNeighbors, x: number, y: number, tx: number, ty: number, indoor: boolean, chairs = true): void {
   if (d.tall) return;
   const wall = (t: TileDef) => isSolid(t) && t.id !== 'window';
   if (isSolid(n.up)) band(g, x, y, x, y + 0.5, 0.24, 1, 0.5);
@@ -850,7 +882,8 @@ export function paintFloorLight(g: CanvasRenderingContext2D, d: TileDef, n: Tile
   if (n.down.id === 'window') sun(x, y + 1, x, y, 1, 1);
   if (n.left.id === 'window') sun(x, y, x + 1, y, 1, 1);
   if (n.right.id === 'window') sun(x + 1, y, x, y, 1, 1);
-  // 책상 앞 의자, 식탁 옆 의자 (밀어 넣은 모습)
+  // 책상 앞 의자, 식탁 옆 의자 (밀어 넣은 모습). 3D에서는 모형 의자가 있다
+  if (!chairs) return;
   const h = hash2(tx, ty, 5);
   if (n.up.deco === 'desk' && h % 4 !== 0) officeChair(g, x + 0.5 + ((h % 5) - 2) * 0.03, y + 0.32);
   else if (n.left.deco === 'table' && h % 3 !== 0) woodChair(g, x + 0.22, y + 0.5, -Math.PI / 2);

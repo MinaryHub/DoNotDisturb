@@ -229,6 +229,16 @@
       "playerLight": 1.4
     },
     "exposure": 1.0,
+    "light": {
+      "sky": 1.25,
+      "sun": 2.7,
+      "indoorSky": 1.7,
+      "indoorSun": 1.7,
+      "skyColor": "#e6eeff",
+      "groundColor": "#b9a18c",
+      "sunColor": "#ffe6c4",
+      "lowSunColor": "#ffb47a"
+    },
     "roundness": 0.09,
     "shadowSoftness": 7,
     "sky": {
@@ -236,8 +246,8 @@
       "dusk": "#e9cdc4",
       "night": "#2e3048",
       "indoor": "#2b2631",
-      "fogNear": 1.25,
-      "fogFar": 2.7
+      "fogNear": 1.5,
+      "fogFar": 3.2
     },
     "palette": {
       "wall": "#ebe1d5",

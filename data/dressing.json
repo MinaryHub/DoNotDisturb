@@ -1,0 +1,67 @@
+{
+  "seed": 1024,
+  "trees": {
+    "spacing": 8,
+    "curbOffset": 0.34,
+    "plaza": 10,
+    "palettes": {
+      "street": [["#e9c257", "#f0cf6a", "#e2b548"], ["#e39a5e", "#eaae6b", "#d98a55"], ["#93c58a", "#a5cf94", "#84b87e"], ["#d9806a", "#e29a72", "#cf7462"]],
+      "park": ["#93c58a", "#a5cf94", "#84b87e", "#b9c77c", "#e9c257", "#e6a765", "#d98468"]
+    }
+  },
+  "grass": { "tuft": 0.34, "tall": 0.05, "flower": 0.05, "flowerPatch": 0.45, "rock": 0.006, "leaves": 0.4 },
+  "flowerColors": ["#f6b8c4", "#ffffff", "#f7d774", "#c9a9e0", "#f19c7c"],
+  "leafColors": ["#e6b54e", "#d98a50", "#c9694f", "#d8c36a"],
+  "facade": { "windowEvery": 2, "windowSkip": 0.18, "lit": 0.55, "flowerBox": 0.16, "pipe": 0.07, "aircon": 0.08, "poster": 0.09 },
+  "shopFront": { "aboard": 0.65, "planter": 0.6, "boxes": 0.22, "parasol": 0.8 },
+  "alley": { "poleEvery": 13, "clutter": 0.05 },
+  "interior": {
+    "wallEvery": 4,
+    "wall": 0.62,
+    "plant": 0.8,
+    "wallKinds": ["picture", "pictureTall", "wallClock", "board", "wallLamp", "picture"],
+    "homeWall": ["picture", "pictureTall", "wallLamp"],
+    "colors": ["#8fb3c9", "#e0a88f", "#9db98f", "#d9b56a", "#b9a2c7", "#7f9bb0"]
+  },
+  "placed": [
+    { "model": "rug", "x": 136.5, "y": 472.4, "scale": [3.8, 1, 2.3], "tint": "#d9a795" },
+    { "model": "roundRug", "x": 131.6, "y": 467.9, "scale": 2.2, "tint": "#a9bfa4" },
+    { "model": "floorLamp", "x": 134.35, "y": 470.35 },
+    { "model": "catTower", "x": 141.9, "y": 463.5 },
+    { "model": "catBed", "x": 133.4, "y": 472.9 },
+    { "model": "doormat", "x": 143.55, "y": 469.85, "rot": 1.5708 }
+  ],
+  "hedge": 0.75,
+  "reeds": 0.3,
+  "ducks": { "every": 46, "colors": ["#f2b8c0", "#9fcbe0", "#f7d774", "#a9d3a5"] },
+  "parking": { "slot": 5.6, "chance": 0.42 },
+  "walls": [
+    { "color": "#c98a6e", "pattern": "brick" },
+    { "color": "#b9745f", "pattern": "brick" },
+    { "color": "#e2cfb0", "pattern": "brick" },
+    { "color": "#f1e6d4", "pattern": "plain" },
+    { "color": "#cfd8dc", "pattern": "panel" },
+    { "color": "#a9bcc4", "pattern": "panel" },
+    { "color": "#d9c3ba", "pattern": "siding" },
+    { "color": "#bccdb8", "pattern": "siding" },
+    { "color": "#e8d2a6", "pattern": "plain" },
+    { "color": "#dfe3e0", "pattern": "panel" }
+  ],
+  "roofs": ["#79a58c", "#8fae9b", "#b8b2a8", "#c7bfb2", "#b77e68", "#8f9dab", "#a8a0a8"],
+  "roofItems": { "cell": 4.2, "density": 0.62 },
+  "traffic": {
+    "max": 22,
+    "perHundred": 3.2,
+    "nightFactor": 0.55,
+    "speed": [4.6, 7.2],
+    "accel": 3.2,
+    "gap": 2.4,
+    "radius": 46,
+    "signalSec": 14,
+    "kinds": [["sedan", 4], ["hatch", 3], ["suv", 3], ["taxi", 2], ["van", 1], ["truck", 1], ["scooter", 1]],
+    "colors": ["#f6f3ec", "#d5d9dd", "#6f7a86", "#4c5563", "#c8655a", "#7fa3c4", "#8fb39a", "#e3c17a"],
+    "taxi": "#e99b4f",
+    "truck": "#9fc2d6",
+    "scooter": "#d9705c"
+  }
+}

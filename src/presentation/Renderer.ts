@@ -7,7 +7,7 @@ import { Camera2D } from './Camera2D';
 import { parseTime } from '../sim/DayCycle';
 import { drawProp } from './draw/props';
 import { drawBus } from './draw/bus';
-import { isSolid, paintDeco, paintFloor, paintFloorLight } from './draw/tiles';
+import { isSolid, paintCrosswalk, paintDeco, paintFloor, paintFloorLight, paintTactile, type TileNeighbors } from './draw/tiles';
 import { Pigeons, Roofs, drawCloudShadows, timeTint } from './draw/ambient';
 import { Particles } from './draw/particles';
 import { Canopies } from './draw/trees';
@@ -25,6 +25,9 @@ const PLAYER_LOOK_BASE = (top: string, skin: string): Look => ({ skin, hair: '#3
 const UMBRELLAS = ['#3b6fb6', '#2f3e46', '#c0392b', '#f2c94c', '#5b7d63', '#e8e2d6', '#6c5b7b'];
 
 const CHUNK = 16;
+const STRUCTURE_TILES = new Set(['wall', 'window', 'doorClosed', 'void', 'water']);
+/** 3D 바닥에서 장식을 빼는 칸: 나무·풀·물은 모형이 대신한다 */
+const FLOOR_ONLY_SKIP = new Set(['tree', 'grass', 'bush', 'water']);
 const CHUNK_PX = 48;
 const MAX_CHUNKS = 48;
 /** 화면 품질별 해상도 배율 상한 */
@@ -554,7 +557,8 @@ export class Renderer {
     for (const p of this.cfg.world.props ?? []) {
       const [x, y] = p.at;
       if (Math.abs(x - this.camera.x) > 40 || Math.abs(y - this.camera.y) > 28 || !this.visible({ x, y })) continue;
-      if (this.v3d && p.kind === 'lamp') continue;
+      // 3D에서는 모형으로 서 있다 (맨홀만 바닥 그림)
+      if (this.v3d && this.three3d?.MODELED_PROPS.has(p.kind)) continue;
       drawProp(ctx, p.kind, x, y, p.rot ?? 0, night, time);
     }
   }
@@ -638,8 +642,8 @@ export class Renderer {
           const tx = cx * CHUNK + x;
           const ty = cy * CHUNK + y;
           if (inRect(layer.rect, tx, ty)) {
-            if (floorOnly && pass === 'deco' && (this.height25(tx, ty) > 0 || this.map.def(tx, ty).id === 'tree')) continue;
-            this.paintTile(g, tx, ty, x, y, pass);
+            if (floorOnly && pass === 'deco' && (this.height25(tx, ty) > 0 || FLOOR_ONLY_SKIP.has(this.map.def(tx, ty).id))) continue;
+            this.paintTile(g, tx, ty, x, y, pass, !floorOnly);
           }
           else if (pass === 'floor') {
             g.fillStyle = this.cfg.tiles[0]!.color;
@@ -653,16 +657,29 @@ export class Renderer {
     return c;
   }
 
-  private paintTile(g: CanvasRenderingContext2D, tx: number, ty: number, x: number, y: number, pass: 'floor' | 'deco'): void {
+  /** 이 횡단보도가 가로로 뻗은 찻길을 건너는지 (옆으로 계속 가면 찻길) */
+  private crossesX(tx: number, ty: number): boolean {
+    for (let i = 1; i < 12; i++) {
+      const id = this.map.def(tx - i, ty).id;
+      if (id !== 'crosswalk') return id === 'road';
+    }
+    return false;
+  }
+
+  private paintTile(g: CanvasRenderingContext2D, tx: number, ty: number, x: number, y: number, pass: 'floor' | 'deco', chairs = true): void {
     const m = this.map;
     const d = m.def(tx, ty);
-    const n = { up: m.def(tx, ty - 1), down: m.def(tx, ty + 1), left: m.def(tx - 1, ty), right: m.def(tx + 1, ty), upLeft: m.def(tx - 1, ty - 1), upRight: m.def(tx + 1, ty - 1) };
+    const n: TileNeighbors = { up: m.def(tx, ty - 1), down: m.def(tx, ty + 1), left: m.def(tx - 1, ty), right: m.def(tx + 1, ty), upLeft: m.def(tx - 1, ty - 1), upRight: m.def(tx + 1, ty - 1) };
     if (pass === 'deco') {
       if (d.deco) paintDeco(g, d, n, x, y, tx, ty);
       return;
     }
-    paintFloor(g, d, n, x, y, tx, ty);
-    if (isSolid(d)) {
+    // 3D: 가구 모형 밑으로 보이는 곳은 둘레 바닥을 잇는다 (칸막이·의자 다리 사이)
+    const under = !chairs && !d.walk && !STRUCTURE_TILES.has(d.id) ? [n.up, n.down, n.left, n.right].find((t) => t.walk) : undefined;
+    paintFloor(g, under ?? d, n, x, y, tx, ty);
+    if (d.id === 'crosswalk') paintCrosswalk(g, x, y, this.crossesX(tx, ty));
+    else if (d.id === 'sidewalk' && [n.up, n.down, n.left, n.right].some((t) => t.id === 'crosswalk')) paintTactile(g, x, y);
+    if (isSolid(d) && !under) {
       // 위쪽은 밝게, 아래쪽은 어둡게 → 살짝 서 있는 느낌
       g.fillStyle = 'rgba(255,255,255,0.10)';
       g.fillRect(x, y, 1, 0.18);
@@ -670,7 +687,7 @@ export class Renderer {
       g.fillRect(x, y + 0.82, 1, 0.18);
     }
     const area = m.areaAt(tx + 0.5, ty + 0.5);
-    paintFloorLight(g, d, n, x, y, tx, ty, !!area && area.kind !== 'outdoor');
+    paintFloorLight(g, d, n, x, y, tx, ty, !!area && area.kind !== 'outdoor', chairs);
     if (d.id === 'road' && ty % 6 === 2 && tx % 4 < 2) {
       g.fillStyle = 'rgba(240,230,190,0.5)';
       g.fillRect(x, y + 0.45, 1, 0.08);
@@ -1227,7 +1244,7 @@ export class Renderer {
   }
 
   /** 디버그: 3D 장면의 그리기 호출·청크 수 (2D면 null) */
-  stats3d(): { calls: number; triangles: number; chunks: number; layer: string } | null {
+  stats3d(): { calls: number; triangles: number; chunks: number; cars: number; layer: string } | null {
     return this.v3d && this.scene3d ? { ...this.scene3d.stats(), layer: this.scene3d.layer.id } : null;
   }
 
@@ -1292,7 +1309,6 @@ export class Renderer {
     const worldCtx = this.wctx;
     this.wctx = o;
     try {
-      this.drawStalls(s);
       this.drawProps(night, ps.time);
       if (rainHere) this.drawPuddles(ps.time);
       const p = s.player.pos;
@@ -1449,6 +1465,7 @@ export class Renderer {
       softGlow: st.softGlow,
       flash: st.flash,
       selectivePoints,
+      stalls: s.day.stalls ?? [],
     });
 
     // 3D 장면을 월드 캔버스로 (흔들림만 더한다). 이후 합성·심리 오버레이는 2D와 같다
@@ -1703,7 +1720,8 @@ export class Renderer {
       ctx.rotate(-this.stretchAxis);
       ctx.translate(-pp.x * this.dpr, -pp.y * this.dpr);
     }
-    const soft = st.softGlow ? this.cfg.presentation.soft : undefined;
+    // 3D 장면은 자체 후처리(빛 번짐·색 보정)를 거친 그림이다
+    const soft = st.softGlow && !this.v3d ? this.cfg.presentation.soft : undefined;
     ctx.filter = soft ? `${filter} saturate(${soft.saturate}) contrast(${soft.contrast})` : filter;
     ctx.drawImage(this.world, 0, 0);
     ctx.filter = 'none';

@@ -69,6 +69,57 @@ export type InputConfig = z.infer<typeof inputConfigSchema>;
 // ───── 게임패드 ─────
 export const padButtons = ['a', 'b', 'x', 'y', 'lb', 'rb', 'lt', 'rt', 'back', 'start', 'l3', 'r3', 'up', 'down', 'left', 'right'] as const;
 export type PadButton = (typeof padButtons)[number];
+const weighted = z.array(z.tuple([z.string(), positive])).min(1);
+const colors = z.array(z.string()).min(1);
+
+/** 3D 도시 꾸미기 (data/dressing.json): 가로수·화단·가게 앞·건물 벽·지붕·차. 판정에는 영향이 없다 */
+export const dressingSchema = z.object({
+  seed: z.number().int(),
+  /** 가로수: 간격(칸), 연석에서 떨어진 거리, 길마다 고르는 색 묶음(street)과 공원 나무 색(park) */
+  trees: z.object({ spacing: z.number().int().min(3), curbOffset: positive, /** 넓은 광장의 나무 격자 간격 */ plaza: z.number().int().min(5), palettes: z.object({ street: z.array(colors).min(1), park: colors }) }),
+  /** 풀밭 한 칸마다 생길 확률 */
+  grass: z.object({ tuft: ratio, tall: ratio, flower: ratio, flowerPatch: ratio, rock: ratio, leaves: ratio }),
+  flowerColors: colors,
+  leafColors: colors,
+  /** 건물 바깥벽: 창 간격, 창을 비울 확률, 불 켜진 창·꽃 상자 비율, 벽에 붙는 것들 */
+  facade: z.object({ windowEvery: z.number().int().min(2), windowSkip: ratio, lit: ratio, flowerBox: ratio, pipe: ratio, aircon: ratio, poster: ratio }),
+  shopFront: z.object({ aboard: ratio, planter: ratio, boxes: ratio, parasol: ratio }),
+  alley: z.object({ poleEvery: z.number().int().min(4), clutter: ratio }),
+  /** 실내: 북쪽 벽 장식(칸 간격·비율)과 구석 화분 */
+  interior: z.object({ wallEvery: z.number().int().min(2), wall: ratio, plant: ratio, wallKinds: z.array(z.string()).min(1), homeWall: z.array(z.string()).min(1), colors }),
+  /** 손으로 놓는 장식 (집의 러그·스탠드·캣타워). 판정에는 영향이 없다 */
+  placed: z.array(z.object({ model: z.string(), x: z.number(), y: z.number(), h: z.number().optional(), rot: z.number().optional(), scale: z.union([positive, z.tuple([positive, positive, positive])]).optional(), tint: z.string().optional() })),
+  hedge: ratio,
+  reeds: ratio,
+  ducks: z.object({ every: z.number().int().min(8), colors }),
+  parking: z.object({ slot: positive, chance: ratio }),
+  /** 건물마다 하나씩 고르는 벽 색과 무늬 */
+  walls: z.array(z.object({ color: z.string(), pattern: z.enum(['plain', 'brick', 'panel', 'siding']) })).min(1),
+  roofs: colors,
+  /** 지붕 위 물건: 이만큼(칸)마다 한 자리, 채울 비율 */
+  roofItems: z.object({ cell: positive, density: ratio }),
+  /** 지나다니는 차 */
+  traffic: z.object({
+    max: z.number().int().min(0),
+    /** 차로 100칸마다 몇 대 */
+    perHundred: nonNegative,
+    nightFactor: ratio,
+    speed: z.tuple([positive, positive]),
+    accel: positive,
+    /** 앞차와 띄우는 거리 (칸) */
+    gap: positive,
+    radius: positive,
+    /** 교차로 신호가 바뀌는 간격 (초) */
+    signalSec: positive,
+    kinds: weighted,
+    colors,
+    taxi: z.string(),
+    truck: z.string(),
+    scooter: z.string(),
+  }),
+});
+export type DressingConfig = z.infer<typeof dressingSchema>;
+
 /** always: 늘, call: 전화가 울리는 동안 겹쳐서, 나머지는 상황마다 하나 */
 export const padContexts = ['always', 'call', 'free', 'phone', 'map', 'dialogue', 'speech', 'work', 'piano', 'seated', 'qte', 'list', 'peek', 'wait'] as const;
 export type PadContext = (typeof padContexts)[number];
@@ -506,6 +557,8 @@ export const presentationConfigSchema = z.object({
       night: z.object({ dim: z.number().min(0).max(1), playerLight: nonNegative }),
       /** 부드러운 감성: 노출(톤 매핑), 가구 모서리 둥글기(칸), 그림자 번짐 */
       exposure: positive,
+      /** 하늘빛(그늘까지 고르게)과 햇빛의 세기: 햇빛이 셀수록 음영이 또렷하다. 실내는 따로 */
+      light: z.object({ sky: nonNegative, sun: nonNegative, indoorSky: nonNegative, indoorSun: nonNegative, skyColor: z.string(), groundColor: z.string(), sunColor: z.string(), lowSunColor: z.string() }),
       roundness: nonNegative,
       shadowSoftness: nonNegative,
       /** 하늘·안개 색 (지상은 멀수록 이 색으로 옅어진다). fogNear·fogFar는 카메라 거리의 배수 */
