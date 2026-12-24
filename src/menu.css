@@ -1182,6 +1182,21 @@ body.nav-pad * {
   .screen__box--report .screen__body {
     display: none;
   }
+
+  /* 낮은 화면: 아래에 붙은 단추가 카드를 가리지 않게 얇게, 위 여백은 줄인다 */
+  .screen__box--report {
+    padding-top: 6px;
+  }
+
+  .screen__box--report .screen__btn--primary {
+    padding: 9px 12px;
+    font-size: 15px;
+  }
+
+  .screen__box--report h3 {
+    margin-top: 8px;
+    margin-bottom: 6px;
+  }
 }
 
 @media (max-width: 760px), (max-height: 520px) {
