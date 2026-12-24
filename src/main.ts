@@ -1,6 +1,7 @@
 import './style.css';
 import './menu.css';
 import { App } from './app/App';
+import { desktopPlatform, tauriInvoke } from './app/desktop';
 import { browserPlatform } from './app/platform';
 import type { GameConfig } from './core/config';
 import { loadConfig } from './core/loadConfig';
@@ -27,7 +28,8 @@ const params = new URLSearchParams(location.search);
 
 /** 스플래시에서 언어를 고른 뒤 게임을 연다. 지금과 다른 언어를 고르면 그 언어로 다시 불러온다 */
 async function start(): Promise<void> {
-  const platform = browserPlatform();
+  const invoke = tauriInvoke();
+  const platform = invoke ? await desktopPlatform(invoke) : browserPlatform();
   if (!params.has('nosplash') && !sessionFlag(SPLASH_KEY)) {
     const settings = loadSettings();
     const langParam = params.get('lang');

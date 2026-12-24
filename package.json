@@ -1,6 +1,6 @@
 {
   "name": "do-not-disturb",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "방해 금지 모드 — 2D 탑다운 심리 스텔스 서바이벌",
   "scripts": {
     "dev": "vite",
@@ -13,7 +13,9 @@
     "validate:world": "tsx tools/validate-world.ts",
     "balance": "tsx tools/balance-week.ts",
     "render:music": "tsx tools/render-music.ts",
-    "docs:audio": "tsx tools/audio-doc.ts"
+    "docs:audio": "tsx tools/audio-doc.ts",
+    "desktop": "tauri dev",
+    "desktop:build": "tauri build"
   },
   "license": "UNLICENSED",
   "type": "module",
@@ -26,6 +28,7 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@tauri-apps/cli": "2.13.1",
     "@types/node": "26.6.5",
     "@types/stats.js": "0.17.4",
     "eslint": "10.13.0",

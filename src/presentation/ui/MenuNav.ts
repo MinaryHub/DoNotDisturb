@@ -55,15 +55,14 @@ export class MenuNav {
       this.onSound?.('adjust');
       return true;
     }
-    const next = cur ? nearest(items, cur, cmd) : (items.find((i) => i.dataset['autofocus'] !== undefined) ?? items[0] ?? null);
+    const next = cur ? (nearest(items, cur, cmd) ?? wrap(menu, items, cur, cmd)) : (items.find((i) => i.dataset['autofocus'] !== undefined) ?? items[0] ?? null);
     if (next) {
       next.focus({ preventScroll: true });
       next.scrollIntoView({ block: 'nearest' });
       this.onSound?.('move');
     } else if (cmd === 'up' || cmd === 'down') {
       // 더 갈 곳이 없으면 긴 화면(주간 리포트)을 넘긴다
-      const scroller = [menu, ...menu.querySelectorAll<HTMLElement>('[data-scroll]')].find((e) => e.scrollHeight > e.clientHeight + 4);
-      scroller?.scrollBy({ top: cmd === 'up' ? -140 : 140, behavior: 'smooth' });
+      scrollerOf(menu)?.scrollBy({ top: cmd === 'up' ? -140 : 140, behavior: 'smooth' });
     }
     return true;
   }
@@ -145,4 +144,19 @@ export function setOpen(menu: HTMLElement, open: boolean): void {
   if (menu.dataset['open'] === (open ? '1' : '0')) return;
   menu.dataset['open'] = open ? '1' : '0';
   if (!open && document.activeElement instanceof HTMLElement && menu.contains(document.activeElement)) document.activeElement.blur();
+}
+
+function scrollerOf(menu: HTMLElement): HTMLElement | undefined {
+  return [menu, ...menu.querySelectorAll<HTMLElement>('[data-scroll]')].find((e) => e.scrollHeight > e.clientHeight + 4);
+}
+
+/** 맨 위에서 위로 가면 맨 아래로, 맨 아래에서 아래로 가면 맨 위로. 넘겨 읽는 긴 화면은 그대로 둔다 */
+function wrap(menu: HTMLElement, items: HTMLElement[], cur: HTMLElement, cmd: MenuCommand): HTMLElement | null {
+  if ((cmd !== 'up' && cmd !== 'down') || scrollerOf(menu)) return null;
+  const x = cur.getBoundingClientRect().left;
+  const far = items
+    .filter((i) => i !== cur)
+    .map((el) => ({ el, r: el.getBoundingClientRect() }))
+    .sort((a, b) => (cmd === 'up' ? b.r.top - a.r.top : a.r.top - b.r.top) || Math.abs(a.r.left - x) - Math.abs(b.r.left - x));
+  return far[0]?.el ?? null;
 }

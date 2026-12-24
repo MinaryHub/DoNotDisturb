@@ -101,8 +101,8 @@ export class Input {
     }
     if (!e.repeat) this.pressedThisFrame.add(e.code);
     this.down.add(e.code);
-    // Tab·Space·F1 등 브라우저 기본 동작과 겹치는 키는 막는다
-    if (e.code === 'Tab' || e.code === 'Space' || e.code === 'Backspace' || e.code.startsWith('Arrow') || /^F\d+$/.test(e.code)) e.preventDefault();
+    // Tab·Space·F1 등 브라우저 기본 동작과 겹치는 키는 막는다 (F11 전체 화면은 그대로 둔다)
+    if (e.code === 'Tab' || e.code === 'Space' || e.code === 'Backspace' || e.code.startsWith('Arrow') || /^F([1-9]|10|12)$/.test(e.code)) e.preventDefault();
   };
 
   private readonly onKeyUp = (e: KeyboardEvent): void => {

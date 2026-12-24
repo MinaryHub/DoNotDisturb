@@ -186,13 +186,13 @@ body.nav-pad * {
   width: min(560px, calc(92vw / var(--ui-scale)));
   min-height: calc(100vh / var(--ui-scale));
   min-height: calc(100dvh / var(--ui-scale));
-  padding: 9vh 24px 64px max(6vw, env(safe-area-inset-left));
+  padding: calc(9vh / var(--ui-scale) - (var(--ui-scale) - 1) * 80px) 24px calc(64px - (var(--ui-scale) - 1) * 120px) max(6vw, env(safe-area-inset-left));
   animation: soft-fade 0.5s ease-out both;
 }
 
 .title__logo {
   position: relative;
-  margin-bottom: 7vh;
+  margin-bottom: calc(7vh / var(--ui-scale));
 }
 
 .title__moon {
@@ -208,7 +208,7 @@ body.nav-pad * {
 
 .title__logo h1 {
   margin: 0;
-  font-size: clamp(40px, 5vw, 60px);
+  font-size: clamp(40px, calc(5vw / var(--ui-scale)), 60px);
   font-weight: 800;
   line-height: 1.12;
   letter-spacing: -0.01em;
@@ -249,7 +249,7 @@ body.nav-pad * {
 }
 
 .title__heading {
-  margin: 6vh 0 8px;
+  margin: calc(6vh / var(--ui-scale)) 0 8px;
   font-size: 32px;
 }
 
@@ -308,8 +308,15 @@ body.nav-pad * {
   margin: 18px 0 0 -10px;
 }
 
+/* 만든 사람들: 목록만 넘기고 '뒤로'는 늘 화면 안에 */
+.title[data-view='credits'] .title__panel {
+  height: calc(100vh / var(--ui-scale));
+  height: calc(100dvh / var(--ui-scale));
+}
+
 .title__credits {
-  max-height: 54vh;
+  flex: 0 1 auto;
+  min-height: 0;
   overflow: auto;
   max-width: 460px;
 }

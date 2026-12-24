@@ -209,7 +209,9 @@ export class App {
 
   private dayName(i: number): string {
     const d = this.cfg.days[i]!;
-    return `${this.tx(d.weekdayKey, { n: i + 1 })} · ${this.tx(d.titleKey)}`;
+    const weekday = this.tx(d.weekdayKey, { n: i + 1 });
+    const title = this.tx(d.titleKey);
+    return title.startsWith(weekday) ? title : `${weekday} · ${title}`;
   }
 
   private async onTitle(a: TitleAction): Promise<void> {
@@ -388,7 +390,8 @@ export class App {
     const { session: s, ps } = play;
     const { input, ui } = this;
     this.debug.beginFrame();
-    if (input.wasPressed('toggleDebug')) this.debug.toggle();
+    // 출시한 데스크톱 앱에는 개발용 패널을 두지 않는다
+    if (input.wasPressed('toggleDebug') && (!this.platform.desktop || import.meta.env.DEV)) this.debug.toggle();
     const paused = this.paused;
     if (!paused) {
       if (input.wasPressed('toggleHints')) ui.toggleHints();

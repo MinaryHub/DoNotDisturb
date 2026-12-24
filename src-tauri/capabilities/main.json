@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "게임 창 하나. 직접 만든 명령(저장·전체 화면·끝내기)만 쓰므로 다른 권한은 주지 않는다",
+  "windows": ["main"],
+  "permissions": []
+}

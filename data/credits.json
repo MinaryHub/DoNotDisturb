@@ -2,7 +2,7 @@
   "sections": [
     { "titleKey": "credits.game", "lines": [{ "key": "screen.title" }, { "key": "screen.subtitle" }] },
     { "titleKey": "credits.made", "lines": [{ "key": "credits.made.shapes" }, { "key": "credits.made.sound" }, { "key": "credits.made.code" }] },
-    { "titleKey": "credits.oss", "lines": ["Three.js — MIT License", "Zod — MIT License", "lil-gui — MIT License", "stats.js — MIT License"] }
+    { "titleKey": "credits.oss", "lines": ["Three.js — MIT License", "Zod — MIT License", "lil-gui — MIT License", "stats.js — MIT License", "Tauri — MIT / Apache License 2.0"] }
   ],
   "closingKey": "credits.closing"
 }

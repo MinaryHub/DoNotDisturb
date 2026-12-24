@@ -1,0 +1,89 @@
+# 데스크톱 앱(Windows·macOS) 설치 파일 만들기.
+# Actions 탭에서 직접 실행하거나, v로 시작하는 태그를 올리거나, 앱 뼈대(src-tauri)가 바뀌면 돈다.
+# 결과는 실행 화면 아래 Artifacts에서 받는다. 코드 서명과 Steam 업로드는 하지 않는다 (docs/desktop.md).
+name: desktop
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    tags: ['v*']
+    paths:
+      - 'src-tauri/**'
+      - '.github/workflows/desktop.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            rustup: x86_64-pc-windows-msvc
+            bundles: nsis
+          - name: macos
+            os: macos-latest
+            # 인텔과 애플 실리콘 모두에서 도는 앱 하나
+            target: universal-apple-darwin
+            rustup: x86_64-apple-darwin aarch64-apple-darwin
+            bundles: app,dmg
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add ${{ matrix.rustup }}
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target
+          key: desktop-${{ matrix.name }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+      - run: npm ci
+      - name: 게임 검사
+        run: npm run typecheck && npm run test
+      - name: 저장 파일 검사
+        run: |
+          npm run build
+          cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - name: 설치 파일
+        run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
+      - name: 결과 모으기
+        run: |
+          out="src-tauri/target/${{ matrix.target }}/release"
+          mkdir -p artifacts
+          if [ "${{ matrix.name }}" = windows ]; then
+            cp "$out"/bundle/nsis/*.exe artifacts/
+            # Steam에 올릴 때는 설치 파일이 아니라 이 실행 파일 하나를 쓴다
+            mkdir -p artifacts/steam && cp "$out"/do-not-disturb.exe artifacts/steam/
+          else
+            cp "$out"/bundle/dmg/*.dmg artifacts/
+            mkdir -p artifacts/steam && ditto -c -k --keepParent "$out/bundle/macos/Do Not Disturb.app" "artifacts/steam/Do Not Disturb.app.zip"
+          fi
+          ls -laR artifacts
+      - uses: actions/upload-artifact@v7
+        with:
+          name: do-not-disturb-${{ matrix.name }}
+          path: artifacts
+          if-no-files-found: error
+          retention-days: 30

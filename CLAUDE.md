@@ -49,7 +49,7 @@
 | 데이터 검증 | zod | JSON 설정 스키마 검증 + 데이터 간 참조 검사 |
 | 디버그 | lil-gui, stats.js | 수치 실시간 확인, 성능 확인 |
 | 테스트 | Vitest | sim 계층 + DOM 없는 GameSession 시나리오 |
-| 데스크톱 패키징 | Tauri (Phase 4) | Steamworks 연동은 이후 Phase |
+| 데스크톱 패키징 | Tauri 2 (`src-tauri/`, `docs/desktop.md`) | Windows·macOS 설치 파일은 GitHub Actions(`desktop.yml`). Steamworks 연동은 이후 Phase |
 
 - 웹 배포 (2026-10-25): https://apps.kimserv.com/donotdisturb/ . Vercel 프로젝트 `donotdisturb`(이 저장소, `vercel.json`이 `BASE_PATH=/donotdisturb/`로 빌드)에 `vercel deploy --prod`. `apps.kimserv.com` 도메인은 라우터 프로젝트 `apps-kimserv`(`/Users/smic/apps-kimserv`)가 갖고 하위 경로마다 각 프로젝트로 넘긴다(`/dotty/`, `/donotdisturb/`). 진행 저장·설정은 브라우저 `localStorage`라 사람(브라우저)마다 따로 플레이한다
 - 의존성은 안정 버전으로 정확히 고정(`^` 없이)하고, 위 목록 외 라이브러리를 추가할 때는 이유를 설명하고 승인을 받는다.
@@ -207,7 +207,7 @@
 ### 5.8d 작은 승리·이번 주의 조건·난이도 (게임성, 2026-10-25)
 - 한 주의 작은 승리 (`data/achievements.json`, 14개): metric = `report.<기록>`(한 주 합)·`event.<게임 이벤트>`(한 주 횟수)·`story.<셈>`·`quiet`·`leave`·`rep.overall`, `min`/`max`. 밤마다 조건을 채우면 "🏅 작은 승리" 알림, `max`·`weekEnd`는 주간 리포트에서만. 리포트에 도장(얻은 것만 밝게). 휴가 모드는 판정 안 함
 - 이번 주의 조건 (`data/weekConditions.json`): 새 캠페인(씨앗)마다 가중치로 하나 — 평범한 주·비가 잦은 주(`rainDays`)·엘리베이터 공사(`blocked`)·한산한 주/붐비는 주(`crowdScale`)·지우가 자주 연락(`phone`). 매일 하루 시작 화면 첫 줄
-- 난이도 '나는 이만큼 지친다' (`balance.difficulty`): 조금 내향(자극 ×0.8)·내향(×1)·많이 내향(×1.25, 첫날 기운 88). 타이틀 [D]로 고르고 브라우저에 기억, 새로 시작할 때 적용, 저장에 남는다
+- 난이도 '나는 이만큼 지친다' (`balance.difficulty`): 조금 내향(자극 ×0.8)·내향(×1)·많이 내향(×1.25, 첫날 기운 88). 타이틀에서 새로 시작할 때 고르고 브라우저에 기억, 새로 시작할 때 적용, 저장에 남는다
 
 ### 5.9 NPC AI
 - 지각: 시야 콘(각도·거리, 시선 차단 타일 레이캐스트), 청각 반경(달리면 커짐), 아이컨택(서로 마주 봄)
@@ -265,7 +265,7 @@
   - 카페 잔잔 바리스타: 단골이 되기 전엔 살 때마다 짧은 주문 대화가 자극(`cafeOrder`), 들른 날이 둘이 되면(`items.json` 가게의 `regular`) 셋째 날부터 "늘 드시던 걸로요?"로 주문 끝
   - 서윤(조용한 동료, `nodOnly`): 말을 걸지 않고 시선 자극도 없다. 눈이 마주치면 서로 고개만 끄덕이고 마음이 가라앉는다(`balance.nod`, 하루 한 번). 눈인사한 날이 둘 이상이면 금요일 회식에서 "저도 건배사 끝나면 나가요" 메시지
 - 연차 (2026-10-25, 사용자 요청): 하루 시작 화면에서 [L]. 한 주에 `balance.leave.perWeek`(1)일. 하루 데이터 `leave`(허용·생활 지표 비용·안내)와 목표의 `workday`(출근·업무·회의·회식)가 빠지고 쉬는 날이 된다. 월 소득 −8, 화 −6, 수 −3, 금 −6, 목요일(발표)은 못 쓴다. 그날을 다시 하면 연차도 돌려받는다
-- 휴가 모드 (2026-10-25, 사용자 요청): 타이틀에서 [V](터치는 '휴가 모드' 버튼). `campaign.json`의 `vacation` 하루(`data/days/vacation.json`)를 날마다 되풀이한다("휴가 n일째"). 회사 일·필수 목표 없이 선택 목표(중앙역·전통시장·대학 도서관·강변·백화점)만, 침대는 언제든. 밤 정산(생활비·하루 소모·월세)이 없고 캠페인 저장을 건드리지 않는다. 기운·심리·증상·평판은 그대로 돌아간다
+- 휴가 모드 (2026-10-25, 사용자 요청): 타이틀 메뉴의 '휴가 모드'. `campaign.json`의 `vacation` 하루(`data/days/vacation.json`)를 날마다 되풀이한다("휴가 n일째"). 회사 일·필수 목표 없이 선택 목표(중앙역·전통시장·대학 도서관·강변·백화점)만, 침대는 언제든. 밤 정산(생활비·하루 소모·월세)이 없고 캠페인 저장을 건드리지 않는다. 기운·심리·증상·평판은 그대로 돌아간다
 - 공통 흐름: 하루 시작 화면 → 목표 → 귀가 → 밤 정산(생활 지표·정산·다음 날 상한) → 마지막 날 주간 리포트(피한 스몰토크 수, 견딘 침묵 시간, 감수한 필수 상호작용, 지켜낸 생활 지표, 마지막 줄 위로 문구)
 
 ## 7. 연출 사양 (2D)
@@ -298,7 +298,21 @@
 - 전화 벨·진동은 점프 스케어처럼 크게
 - 심박·혈류·이명·두통 레이어를 파라미터 비례 GainNode로 믹스
 - 도어락 "철컥" 후 안전지대 음악 크로스페이드
-- 사운드 파일이 없는 단계에서는 오실레이터·노이즈로 생성한 임시음 사용
+- 효과음은 `data/audio.json`(겹겹의 합성음 + 게임 이벤트 → 소리 표 `on`), 음악은 `data/music.json`(악보와 장면 규칙). 둘 다 `file`을 적으면 `public/audio/`의 음원으로 바뀐다. id 목록과 적는 법은 `docs/audio.md`
+- 음악 (2026-12-24, 사용자 요청 "상용 게임처럼"): 곡 13개(타이틀·아침·거리·밤거리·공원·회사·카페·가게·회식·집·밤 정산·지하철·엔딩). 타이틀의 주제 가락이 집(오르골)·밤(피아노)·엔딩(모든 악기)으로 돌아온다. 악기 소리는 `audio/instruments.ts`가 Web Worker에서 계산하고 `audio/Music.ts`가 마디마다 연주한다. 나갔다 들어와도 멈춘 마디부터 이어진다
+- 음악도 마음을 따른다(`music.json` `calm`): 긴장하면 작아지고 물속처럼 먹먹해지며, 이어폰을 끼면 '내 노래'처럼 또렷해진다. 카페·마트·회식 음악(`diegetic`)은 가게 스피커 소리라 반대로 긴장할수록 커지고 이어폰에 가려진다. 번아웃과 건반 연주 중에는 음악이 없다
+- 대화 말소리는 뜻 없는 음절(사람마다 다른 높이), 발소리는 바닥마다 다르다
+
+### 메뉴와 조작 (2026-12-24, 사용자 요청 "상용 게임처럼")
+- 앱 흐름(`src/app/App.ts`): 타이틀 ↔ 게임 ↔ 일시정지(Esc·P·패드 Start)·설정·확인 창. 창을 벗어나거나 패드가 빠지면 저절로 멈춘다(설정에서 끔). 타이틀 뒤에는 게임과 같은 도시를 카메라가 천천히 훑는다(`TitleScene`, `data/title.json`)
+- 메뉴는 `data-menu`를 단 창과 `MenuNav`로 키보드·마우스·패드가 같은 길로 다닌다. 설정은 탭(게임·화면·소리·조작·접근성)이고 키를 바꿀 수 있다(`src/core/keys.ts`). 문구의 키 이름은 바꾼 키나 패드 버튼으로 바뀐다
+- 게임패드 배치는 `data/gamepad.json`(상황마다 다른 버튼). 상시 단축키 목록 대신 상황별 키 안내(`keyHints.ts`)
+- 만든 사람들: `data/credits.json`
+
+### 거리와 실내의 밀도 (2026-12-24, 사용자 요청 "상용 게임처럼")
+- 소품 자리는 `src/world/Dressing.ts`(순수 TS, 씨앗 고정)가 `data/dressing.json` 규칙으로 정한다: 가로수·벤치·표지판·가게 앞 화분과 입간판·자전거·실외기, 실내 가구 위 물건과 벽 장식. 그림만이라 충돌·시선 판정은 그대로이고, 가로수는 횡단보도와 정류장을 비운다(테스트로 지킴)
+- 모형은 `three/streetModels.ts`·`furniture.ts`(도형 조합, `kit.ts`의 `ModelBuilder`), 청크마다 한 덩어리로 묶어 그린다. 지붕은 `roofs3d.ts`, 달리는 차는 `Traffic.ts`(그림만, 판정 없음), 빛은 `presentation.json` `view3d.light`
+- 3D에서는 자체 후처리가 있어 2D의 '부드러운 빛' 합성은 하지 않는다
 
 ### 스플래시와 언어 (2026-10-25, 사용자 요청)
 - 게임을 열면 먼저 스플래시(`src/presentation/ui/Splash.ts`, 문구 `data/splash.json` — 언어를 고르기 전이라 두 언어를 함께): 알림 거품이 흐려지며 달(방해 금지)이 떠오르고, 한국어/English를 고른다(←→·1/2·Enter, 클릭·터치). 지금 설정된 언어가 미리 골라져 있고, 다른 언어를 고르면 그 언어로 다시 불러온다. 같은 탭에서는 한 번만(`sessionStorage`), `?nosplash`로 건너뜀. 언어는 설정 [O]에서도 바꿀 수 있다
@@ -313,7 +327,7 @@
 
 ### 접근성 (필수, [O] 설정)
 - 왜곡 강도 슬라이더, 화면 흔들림·색수차·깜빡임 끄기, 광과민성 경고(타이틀·설정)
-- 심박음·이명 개별 볼륨, 소리 큐의 시각 대체 표시
+- 심박음·이명·음악·효과음 개별 볼륨, 소리 큐의 시각 대체 표시, 글자와 창 크기 4단계
 
 ## 8. 아키텍처 규칙
 
@@ -325,16 +339,18 @@
 
 ```
 /src
+  app/           App(타이틀·게임·일시정지), PlayerControls, save, platform(브라우저)·desktop(Tauri)
   core/          게임 루프, 이벤트, 설정 로딩(zod), 입력, CSV
   sim/           StimulusBus, EnergyModel, LifeStats, SomaticController, DialogueBattle, SpeechChallenge, Phone, DayCycle, DayReport, Simulation (순수 TS)
-  world/         TileMap(충돌·시선·A*), World(데이터 → 월드)
+  world/         TileMap(충돌·시선·A*), World(데이터 → 월드), CityGen, Dressing(소품 자리)
   npc/           perception, Npc(상태 머신), Crowd
   gameplay/      GameSession(하루 진행), Objectives, Monologue, minigames
-  presentation/  Renderer, Camera2D, PresentationState, AudioDirector, Settings, ui/
+  presentation/  Renderer, Camera2D, PresentationState, AudioDirector, Settings, TitleScene, audio/(악보·악기·효과음), draw/, three/, ui/
   debug/         lil-gui 패널
-/data            balance, stimuli, somatic, life, skills, player, presentation, npcProfiles, dialogueRules, speeches, campaign, world/, days/, dialogue/, monologue/, text/
-/tools           validate-world.ts, lib/readData.ts
-/docs            world-authoring.md, archive-3d/
+/data            balance, stimuli, somatic, life, skills, player, presentation, npcProfiles, dialogueRules, speeches, campaign, audio, music, dressing, gamepad, title, credits, world/, days/, dialogue/, monologue/, text/
+/src-tauri       데스크톱 앱 (Rust: 저장 파일, 전체 화면, 끝내기)
+/tools           validate-world.ts, balance-week.ts, render-music.ts, audio-doc.ts, lib/readData.ts
+/docs            world-authoring.md, worldbook.md, audio.md, desktop.md, archive-3d/
 /tests
 ```
 
@@ -377,6 +393,8 @@
 2. 사운드 파일 교체 준비(오디오 이벤트 id 목록 정리), 영어 로컬라이제이션(`en.csv`·텍스트 테이블)
 3. Tauri 데스크톱 빌드
 - 완료 기준: 월요일 → 토요일 데모를 데스크톱 앱으로 실행 가능
+
+- 2026-12-24 진행 (사용자 요청 "상용 게임처럼 만들어줘", 네 묶음 모두 선택): 메뉴·설정·조작, 도시 그래픽 밀도, 음악·효과음, 데스크톱 앱. 데스크톱 저장은 `save.json`(+ 바로 전 `.bak`), `identifier`(`com.kimserv.donotdisturb`)는 저장 폴더 이름이라 출시 뒤에 바꾸지 않는다. 남은 것: 코드 서명, Steamworks, 실제 GPU에서 60fps 확인, 실제 플레이 시간으로 수치 조정
 
 이후 Phase(추가 요일·스테이지, Steamworks, 폴리싱)는 Phase 4 보고 후 별도 지시한다.
 
