@@ -187,7 +187,8 @@ export class AudioDirector {
     return g;
   }
 
-  update(s: GameSession, ps: PresentationState, st: Settings): void {
+  /** paused: 일시정지·설정 창이 떠 있다 (바깥 소리가 문 너머처럼 멀어진다) */
+  update(s: GameSession, ps: PresentationState, st: Settings, paused = false): void {
     const c = this.cfg;
     // 심박 속도는 긴장(게이지)을 따른다. 기운이 바닥(Critical)일 때만 조금 더 빨라진다
     this.bpm = c.heartbeatMinBpm + (c.heartbeatMaxBpm - c.heartbeatMinBpm) * Math.min(1, ps.stress * 0.9 + ps.critical * 0.25);
@@ -195,7 +196,7 @@ export class AudioDirector {
     if (!ctx || ctx.state !== 'running') return;
     const now = ctx.currentTime;
     const muted = s.mode.kind === 'night' || s.mode.kind === 'final' || s.mode.kind === 'dayIntro';
-    this.master.gain.setTargetAtTime(st.master, now, 0.1);
+    this.master.gain.setTargetAtTime(st.master * (paused ? 0.35 : 1), now, 0.1);
 
     // 이어폰: 바깥 소리 로우패스 + 감쇠
     this.worldFilter.frequency.setTargetAtTime(s.player.earphones ? this.earphoneCfg.lowpassHz : 20000, now, 0.08);

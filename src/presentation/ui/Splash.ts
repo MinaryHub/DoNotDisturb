@@ -63,6 +63,7 @@ export function runSplash(initial: SplashLang): Promise<SplashLang> {
       state = 'done';
       window.clearTimeout(introTimer);
       window.clearTimeout(exitTimer);
+      window.clearInterval(padTimer);
       window.removeEventListener('keydown', onKey, true);
       root.remove();
       resolve(pick);
@@ -79,14 +80,27 @@ export function runSplash(initial: SplashLang): Promise<SplashLang> {
       // 게임 입력으로 새지 않게 여기서 먹는다
       e.preventDefault();
       e.stopPropagation();
-      if (e.repeat) return;
+      if (!e.repeat) press(e.code);
+    };
+    // 게임패드: 왼쪽·오른쪽으로 고르고 A(✕)로 시작
+    let padHeld = true;
+    const padTimer = window.setInterval(() => {
+      const pad = (navigator.getGamepads?.() ?? []).find((g) => g?.connected);
+      if (!pad) return;
+      const on = (i: number) => (pad.buttons[i]?.value ?? 0) > 0.4;
+      const x = pad.axes[0] ?? 0;
+      const code = on(0) || on(9) ? 'Enter' : on(14) || x < -0.5 ? 'ArrowLeft' : on(15) || x > 0.5 ? 'ArrowRight' : null;
+      if (code && !padHeld) press(code);
+      padHeld = code !== null;
+    }, 50);
+    const press = (code: string) => {
       if (state === 'exiting') return finishExit();
-      if (e.code === 'ArrowLeft' || e.code === 'ArrowUp' || e.code === 'KeyA' || e.code === 'KeyW') pick = 'ko';
-      else if (e.code === 'ArrowRight' || e.code === 'ArrowDown' || e.code === 'KeyD' || e.code === 'KeyS') pick = 'en';
-      else if (e.code === 'Tab') pick = pick === 'ko' ? 'en' : 'ko';
-      else if (e.code === 'Digit1' || e.code === 'Numpad1') pick = 'ko';
-      else if (e.code === 'Digit2' || e.code === 'Numpad2') pick = 'en';
-      else if (e.code === 'Enter' || e.code === 'Space' || e.code === 'NumpadEnter') {
+      if (code === 'ArrowLeft' || code === 'ArrowUp' || code === 'KeyA' || code === 'KeyW') pick = 'ko';
+      else if (code === 'ArrowRight' || code === 'ArrowDown' || code === 'KeyD' || code === 'KeyS') pick = 'en';
+      else if (code === 'Tab') pick = pick === 'ko' ? 'en' : 'ko';
+      else if (code === 'Digit1' || code === 'Numpad1') pick = 'ko';
+      else if (code === 'Digit2' || code === 'Numpad2') pick = 'en';
+      else if (code === 'Enter' || code === 'Space' || code === 'NumpadEnter') {
         if (state === 'intro') return finishIntro();
         return beginExit();
       } else return;

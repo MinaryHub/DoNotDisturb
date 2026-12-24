@@ -531,6 +531,18 @@ export class Scene3D {
     (this.postMat.uniforms['uTexel']!.value as THREE.Vector2).set(1 / rw, 1 / rh);
   }
 
+  /** 화면 품질: 낮음은 그림자를 끄고, 보통은 그림자를 작게 */
+  setQuality(q: 'low' | 'medium' | 'high'): void {
+    const on = this.cfg3.shadows && q !== 'low';
+    this.sun.castShadow = on;
+    const size = this.lite || q === 'medium' ? 1024 : 2048;
+    if (this.sun.shadow.mapSize.x !== size) {
+      this.sun.shadow.mapSize.setScalar(size);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+    }
+  }
+
   /** 바닥 표시 캔버스가 덮을 영역을 카메라 주변으로 옮긴다 (2D 렌더러가 그리기 전에) */
   placeOverlay(target: Vec2): void {
     const x0 = Math.floor(target.x - OVERLAY_TILES.w / 2);

@@ -15,7 +15,7 @@ import { drawPerson, drawUmbrella, hashOf, hslHex, lookFor, shade, type Accessor
 import { drawBlock, drawCatStanding, drawStanding, type Drawable } from './draw/view25d';
 import type { PresentationState } from './PresentationState';
 import type { Bus3D, Person3D as Person3DInput, Scene3D, Scene3DExtras } from './three/Scene3D';
-import type { Settings } from './Settings';
+import type { Quality, Settings } from './Settings';
 
 // 2D 탑다운 렌더러. 그래픽의 세밀함 대신, 플레이어의 심리 상태가 화면 전체를 어떻게 바꾸는지에 집중한다.
 //   월드 → 오프스크린 캔버스 → (채도·블러·앰버·색수차·늘림) 합성 → 심리 오버레이(비네팅·터널·홍조·암전)
@@ -27,6 +27,9 @@ const UMBRELLAS = ['#3b6fb6', '#2f3e46', '#c0392b', '#f2c94c', '#5b7d63', '#e8e2
 const CHUNK = 16;
 const CHUNK_PX = 48;
 const MAX_CHUNKS = 48;
+/** 화면 품질별 해상도 배율 상한 */
+const DPR_CAP: Record<Quality, number> = { low: 0.75, medium: 1, high: 2 };
+
 /** 청크 사이에 비치는 가는 선을 없애기 위한 겹침 (칸) */
 const SEAM = 0.04;
 
@@ -41,6 +44,10 @@ interface SoundRing {
 
 export class Renderer {
   readonly camera = new Camera2D();
+  /** 타이틀 장면: 구역·상호작용·시야 콘 같은 게임 표시 없이 도시만 그린다 (zoom 1보다 작으면 멀리서) */
+  cinematic: { hero: boolean; zoom: number } | null = null;
+  /** 화면 품질: 해상도 상한과 그림자 (설정) */
+  private quality: Quality = 'high';
   private readonly ctx: CanvasRenderingContext2D;
   private readonly world: HTMLCanvasElement;
   /** 월드를 그리는 캔버스 (3D 시점에서는 잠깐 바닥 표시 캔버스로 바뀐다) */
@@ -108,8 +115,21 @@ export class Renderer {
     this.particles = new Particles(cfg.presentation.particles);
   }
 
+  /** 다른 하루·타이틀로 넘어갈 때: 카메라를 미끄러뜨리지 않고 바로 옮긴다 */
+  cut(): void {
+    this.firstFrame = true;
+    this.rings = [];
+  }
+
+  setQuality(q: Quality): void {
+    if (q === this.quality) return;
+    this.quality = q;
+    for (const sc of this.scenes3d.values()) sc.setQuality(q);
+    this.resize();
+  }
+
   resize(): void {
-    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.dpr = Math.min(DPR_CAP[this.quality], window.devicePixelRatio || 1);
     const w = window.innerWidth;
     const h = window.innerHeight;
     for (const c of [this.canvas, this.world, this.light]) {
@@ -152,10 +172,10 @@ export class Renderer {
       cam.headLift = ((pc.view3d!.personHeight + 0.35) * Math.cos(pitch)) / Math.sin(pitch) - 0.9;
       this.eyeLift = 0;
     }
-    cam.follow(target, dt, pc.camera.followLerp, this.firstFrame || s.mode.kind === 'travel');
+    cam.follow(target, dt, pc.camera.followLerp, this.firstFrame || !!this.cinematic || s.mode.kind === 'travel');
     this.firstFrame = false;
     const peep = s.mode.kind === 'peephole' ? -0.35 : 0;
-    const zoom = 1 + peep - pc.camera.dangerZoomOut * (ps.danger * 0.7 + ps.critical * 0.3) * dist + ps.phone * 0.12 + ps.sanctuary * 0.05;
+    const zoom = (this.cinematic?.zoom ?? 1) + peep - pc.camera.dangerZoomOut * (ps.danger * 0.7 + ps.critical * 0.3) * dist + ps.phone * 0.12 + ps.sanctuary * 0.05;
     // 휴대폰처럼 작은 화면은 칸을 줄여 주변이 충분히 보이게
     const small = Math.min(1, Math.max(0.55, Math.min(cam.viewW / 1280, cam.viewH / 720)));
     cam.scale = pc.camera.tilePx * small * Math.min(1.3, Math.max(0.6, zoom)) * (1 + ps.beat * pc.camera.heartbeatPulse * (ps.stress + ps.critical) * dist);
@@ -231,10 +251,12 @@ export class Renderer {
     const rainHere = s.raining && onGround;
     if (rainHere) this.drawPuddles(ps.time);
     if (night > 0.01 && onGround) this.drawNight(s, night);
-    this.drawZones(s, ps);
-    this.drawInteractHints(s, ps);
-    this.drawQuietSpots(s, ps.time);
-    this.drawViewCones(s, ps);
+    if (!this.cinematic) {
+      this.drawZones(s, ps);
+      this.drawInteractHints(s, ps);
+      this.drawQuietSpots(s, ps.time);
+      this.drawViewCones(s, ps);
+    }
     const others = s.crowd.agents.filter((a) => a.active).map((a) => a.pos);
     this.pigeons.update(dt, s.player.pos, s.player.running, others);
     if (onGround) this.pigeons.draw(ctx, viewRect, ps.time, false);
@@ -255,7 +277,7 @@ export class Renderer {
     this.roofs.update(dt, s.player.pos);
     if (onGround) {
       this.roofs.draw(ctx, viewRect, night);
-      this.drawCoveredMarkers(s, ps);
+      if (!this.cinematic) this.drawCoveredMarkers(s, ps);
     }
     this.drawTimeTint(s, dt, viewRect);
     this.drawLabels(s);
@@ -1199,6 +1221,11 @@ export class Renderer {
 
   // ───────────────────────── 3D 시제품 ─────────────────────────
 
+  /** 3D 장면이 그려질 준비가 됐는지 (2D·2.5D면 늘 참). 타이틀을 밝히기 전에 기다린다 */
+  get ready(): boolean {
+    return !this.scene3dLoading || this.three3d !== null;
+  }
+
   /** 디버그: 3D 장면의 그리기 호출·청크 수 (2D면 null) */
   stats3d(): { calls: number; triangles: number; chunks: number; layer: string } | null {
     return this.v3d && this.scene3d ? { ...this.scene3d.stats(), layer: this.scene3d.layer.id } : null;
@@ -1234,6 +1261,7 @@ export class Renderer {
         lamps: (this.cfg.world.props ?? []).filter((p) => p.kind === 'lamp' && inLayer(p.at[0], p.at[1])).map((p) => ({ x: p.at[0], y: p.at[1] })),
       };
       scene = new mod.Scene3D(this.cfg, this.map, layer, floor, CHUNK, extras);
+      scene.setQuality(this.quality);
       scene.resize(this.camera.viewW, this.camera.viewH, this.dpr);
       this.scenes3d.set(layer.id, scene);
     }
@@ -1267,18 +1295,20 @@ export class Renderer {
       this.drawStalls(s);
       this.drawProps(night, ps.time);
       if (rainHere) this.drawPuddles(ps.time);
-      this.drawZones(s, ps);
-      this.drawInteractHints(s, ps);
-      this.drawQuietSpots(s, ps.time);
-      this.drawViewCones(s, ps);
-      this.drawGaze(s, ps);
-      this.updateRings(s, ps, st, dt);
       const p = s.player.pos;
+      if (!this.cinematic) {
+        this.drawZones(s, ps);
+        this.drawInteractHints(s, ps);
+        this.drawQuietSpots(s, ps.time);
+        this.drawViewCones(s, ps);
+        this.drawGaze(s, ps);
+        this.updateRings(s, ps, st, dt);
+      }
       o.strokeStyle = `rgba(255,255,255,${0.12 + ps.stress * 0.15})`;
       o.lineWidth = 0.05;
       o.setLineDash([0.14, 0.12]);
       o.beginPath();
-      o.arc(p.x, p.y, this.cfg.balance.personalSpace.radius, 0, Math.PI * 2);
+      if (!this.cinematic) o.arc(p.x, p.y, this.cfg.balance.personalSpace.radius, 0, Math.PI * 2);
       o.stroke();
       o.setLineDash([]);
       const view: Rect = [ox, oy, ow, oh];
@@ -1336,7 +1366,7 @@ export class Renderer {
     }
     const pl = s.player;
     const m = s.mode;
-    const hidePlayer = m.kind === 'travel' || m.kind === 'metro' || (m.kind === 'bus' && m.phase === 'riding');
+    const hidePlayer = (this.cinematic && !this.cinematic.hero) || m.kind === 'travel' || m.kind === 'metro' || (m.kind === 'bus' && m.phase === 'riding');
     if (!hidePlayer) {
       let look = PLAYER_LOOK_BASE(pl.hidden ? '#567a8f' : '#6c8fb2', '#f0dac4');
       if (s.raining && this.outdoorAt(pl.pos) && !pl.biking) look = { ...look, accessory: 'umbrella', accent: '#3b6fb6' };
@@ -1367,7 +1397,7 @@ export class Renderer {
       : [];
     const markers = new Set(s.objectives.visible().map((ob) => ob.def.marker).filter((id): id is string => !!id));
     const beacons = this.cfg.world.interactables
-      .filter((it) => markers.has(it.id) && this.visible({ x: it.at[0], y: it.at[1] }) && Math.abs(it.at[0] - cam.x) < 45 && Math.abs(it.at[1] - cam.y) < 32)
+      .filter((it) => !this.cinematic && markers.has(it.id) && this.visible({ x: it.at[0], y: it.at[1] }) && Math.abs(it.at[0] - cam.x) < 45 && Math.abs(it.at[1] - cam.y) < 32)
       .map((it) => ({ x: it.at[0], y: it.at[1] }));
     const indoor = !onGround || !this.outdoorAt(pl.pos);
     // 선택적 색채(Selective Color): 내 안식처가 되는 사람·고양이·조용한 곳은 색을 남긴다

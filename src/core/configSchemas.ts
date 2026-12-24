@@ -4,6 +4,7 @@ import { lifeStatIds } from '../sim/LifeStats';
 // /data JSON 설정의 스키마. 브라우저(게임)와 Node(도구·테스트) 양쪽에서 쓰므로 순수 TS로 유지한다.
 
 const positive = z.number().positive();
+const ratio = z.number().min(0).max(1);
 const nonNegative = z.number().min(0);
 const unit = z.number().min(0).max(1);
 const vec2 = z.tuple([z.number(), z.number()]);
@@ -50,6 +51,7 @@ export const inputActions = [
   'decline',
   'textInstead',
   'pause',
+  'menu',
   'options',
   'toggleHints',
   'toggleDebug',
@@ -63,6 +65,56 @@ export const inputConfigSchema = z.object(
   Object.fromEntries(inputActions.map((a) => [a, z.array(z.string()).min(1)])) as Record<InputAction, z.ZodArray<z.ZodString>>,
 );
 export type InputConfig = z.infer<typeof inputConfigSchema>;
+
+// ───── 게임패드 ─────
+export const padButtons = ['a', 'b', 'x', 'y', 'lb', 'rb', 'lt', 'rt', 'back', 'start', 'l3', 'r3', 'up', 'down', 'left', 'right'] as const;
+export type PadButton = (typeof padButtons)[number];
+/** always: 늘, call: 전화가 울리는 동안 겹쳐서, 나머지는 상황마다 하나 */
+export const padContexts = ['always', 'call', 'free', 'phone', 'map', 'dialogue', 'speech', 'work', 'piano', 'seated', 'qte', 'list', 'peek', 'wait'] as const;
+export type PadContext = (typeof padContexts)[number];
+const padLayoutSchema = z.partialRecord(z.enum(padButtons), z.string());
+export const gamepadConfigSchema = z.object({
+  deadzone: z.number().min(0).max(0.6),
+  /** 스틱을 이만큼 밀면 달린다 */
+  runAt: z.number().min(0.5).max(1),
+  menuRepeat: z.object({ firstSec: positive, nextSec: positive }),
+  /** 진동 세기 (0~1): 진땀으로 손이 미끄러질 때, 기습 */
+  rumble: z.object({ sweat: z.object({ strong: ratio, weak: ratio }), ambush: z.object({ ms: positive, strong: ratio, weak: ratio }) }),
+  /** 상황 → 버튼 → 흉내 낼 키 (기본 키 기준). '#'으로 시작하면 아이템 막대 */
+  contexts: z.object(Object.fromEntries(padContexts.map((c) => [c, padLayoutSchema])) as Record<PadContext, typeof padLayoutSchema>),
+});
+export type GamepadConfig = z.infer<typeof gamepadConfigSchema>;
+
+// ───── 타이틀 장면·만든 사람들 ─────
+export const titleSceneSchema = z.object({
+  /** 장면이 바뀔 때 어두워졌다 밝아지는 시간 */
+  fadeSec: positive,
+  shots: z
+    .array(
+      z.object({
+        id: z.string(),
+        /** 카메라가 바라보는 바닥 점: from에서 to로 천천히 */
+        from: vec2,
+        to: vec2,
+        sec: positive,
+        /** 게임 속 시각 */
+        time: hhmm,
+        /** 나: 바닥 점과 바라보는 방향(도, 0 = 오른쪽, 90 = 아래). 없으면 보이지 않는다 */
+        hero: z.object({ at: vec2, facingDeg: z.number(), earphones: z.boolean().optional() }).optional(),
+        /** 1보다 작으면 더 멀리서 */
+        zoom: positive.default(1),
+        rain: z.boolean().optional(),
+      }),
+    )
+    .min(1),
+});
+export type TitleSceneConfig = z.infer<typeof titleSceneSchema>;
+
+export const creditsSchema = z.object({
+  sections: z.array(z.object({ titleKey: z.string(), lines: z.array(z.union([z.string(), z.object({ key: z.string() })])) })),
+  closingKey: z.string(),
+});
+export type CreditsConfig = z.infer<typeof creditsSchema>;
 
 // ───── 밸런스 ─────
 export const balanceConfigSchema = z.object({

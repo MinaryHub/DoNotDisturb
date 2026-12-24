@@ -4,8 +4,9 @@ import type { GameSession } from '../../gameplay/GameSession';
 import { t } from '../../core/config';
 import { coversAny, el, show } from './dom';
 import { itemIcon } from './icons';
+import type { FullscreenControl } from './OptionsMenu';
 
-// 휴대폰·태블릿 터치 조작. 키보드 입력을 흉내 낸다(Input.touchDown/touchUp, Input.stick).
+// 휴대폰·태블릿 터치 조작. 키보드 입력을 흉내 낸다(Input.virtualDown/virtualUp, Input.stick).
 // 화면 왼쪽을 누르면 그 자리에 조이스틱이 생기고, 오른쪽에는 지금 상황에 맞는 버튼만 보인다.
 
 interface Btn {
@@ -21,7 +22,8 @@ interface Btn {
 export interface TouchContext {
   screen: 'title' | 'game';
   session: GameSession | null;
-  optionsOpen: boolean;
+  /** 일시정지·설정·확인 창·막: 버튼을 모두 치운다 */
+  menuOpen: boolean;
   mapOpen: boolean;
   /** 화면 px: 나와 다가오는 사람 (그 위의 버튼은 투명하게) */
   focus?: readonly { x: number; y: number }[];
@@ -58,6 +60,7 @@ export class TouchControls {
   constructor(
     private readonly cfg: GameConfig,
     private readonly input: Input,
+    private readonly fullscreen: FullscreenControl,
   ) {
     document.body.classList.add('is-touch');
     this.rotate.textContent = this.tx('touch.rotate');
@@ -106,28 +109,19 @@ export class TouchControls {
 
   /** 상황별 버튼 구성 */
   private layout(ctx: TouchContext): { main: Btn[]; top: Btn[]; stick: boolean } {
-    const settings: Btn = { code: 'KeyO', label: 'touch.options' };
-    const full: Btn = { code: '#fullscreen', label: 'touch.fullscreen' };
-    if (ctx.optionsOpen) return { main: [{ code: 'KeyO', label: 'touch.close', big: true }], top: [], stick: false };
-    if (ctx.screen === 'title' || !ctx.session) {
-      const vacation: Btn[] = this.cfg.vacationDay ? [{ code: 'KeyV', label: 'touch.vacation' }] : [];
-      return { main: [{ code: 'Enter', label: 'touch.start', big: true }, { code: 'KeyN', label: 'touch.newGame' }, ...vacation, { code: 'KeyD', label: 'touch.difficulty' }], top: [settings, full], stick: false };
-    }
+    const full: Btn[] = this.fullscreen.available ? [{ code: '#fullscreen', label: 'touch.fullscreen' }] : [];
+    // 메뉴·타이틀은 화면의 버튼을 바로 누른다
+    if (ctx.menuOpen) return { main: [], top: [], stick: false };
+    if (ctx.screen === 'title' || !ctx.session) return { main: [], top: full, stick: false };
     // 지도: [M]은 주변 ↔ 도시 전체, 닫기는 Esc
     if (ctx.mapOpen) return { main: [{ code: 'Escape', label: 'touch.close', big: true }, { code: 'KeyZ', label: 'touch.mapZoom' }], top: [], stick: false };
     const s = ctx.session;
     const m = s.mode.kind;
-    const top: Btn[] = [settings, full];
+    const top: Btn[] = [{ code: 'KeyP', label: 'touch.menu' }];
     const call: Btn[] = s.phone.ringing
       ? [{ code: 'KeyY', label: 'touch.accept', big: true }, { code: 'KeyN', label: 'touch.decline' }, { code: 'KeyU', label: 'touch.textInstead' }]
       : [];
-    if (m === 'dayIntro') {
-      const leave: Btn[] = s.canTakeLeave ? [{ code: 'KeyL', label: 'touch.leave' }] : [];
-      return { main: [{ code: 'Enter', label: 'touch.continue', big: true }, ...leave], top, stick: false };
-    }
-    if (m === 'night' || m === 'final') return { main: [{ code: 'Enter', label: 'touch.continue', big: true }], top, stick: false };
-    if (m === 'burnout') return { main: [{ code: 'Enter', label: 'touch.wakeHome', big: true }], top, stick: false };
-    if (m === 'collapse') return { main: [{ code: 'KeyR', label: 'touch.retry', big: true }], top, stick: false };
+    if (m === 'dayIntro' || m === 'night' || m === 'final' || m === 'burnout' || m === 'collapse') return { main: [], top: [...top, ...full], stick: false };
     // 대화·발화·업무처럼 창이 뜨는 일이 먼저다 (폰을 연 채 붙잡혀도 미소 유지 버튼이 보이게)
     const busy = m === 'dialogue' || m === 'speech' || m === 'work' || m === 'seated' || m === 'shop' || m === 'metroMenu' || m === 'piano';
     if (s.phoneOpen && !busy) {
@@ -220,7 +214,7 @@ export class TouchControls {
           return;
         }
         if (b.code === '#fullscreen') {
-          toggleFullscreen();
+          void this.fullscreen.toggle();
           return;
         }
         if (b.code === '#bag') {
@@ -231,12 +225,12 @@ export class TouchControls {
         e.setPointerCapture(ev.pointerId);
         e.classList.add('is-down');
         this.held.set(ev.pointerId, b.code);
-        this.input.touchDown(b.code);
+        this.input.virtualDown(b.code);
       });
       const up = (ev: PointerEvent) => {
         e.classList.remove('is-down');
         const code = this.held.get(ev.pointerId);
-        if (code) this.input.touchUp(code);
+        if (code) this.input.virtualUp(code);
         this.held.delete(ev.pointerId);
       };
       e.addEventListener('pointerup', up);
@@ -278,12 +272,12 @@ export class TouchControls {
 
   /** 한 번 톡 (아이템 아이콘 등) */
   private tap(code: string): void {
-    this.input.touchDown(code);
-    setTimeout(() => this.input.touchUp(code), 80);
+    this.input.virtualDown(code);
+    setTimeout(() => this.input.virtualUp(code), 80);
   }
 
   private releaseAll(): void {
-    for (const code of this.held.values()) this.input.touchUp(code);
+    for (const code of this.held.values()) this.input.virtualUp(code);
     this.held.clear();
   }
 
@@ -291,10 +285,10 @@ export class TouchControls {
     if (on === this.toggled.has(code)) return;
     if (on) {
       this.toggled.add(code);
-      this.input.touchDown(code);
+      this.input.virtualDown(code);
     } else {
       this.toggled.delete(code);
-      this.input.touchUp(code);
+      this.input.virtualUp(code);
     }
   }
 
@@ -337,17 +331,5 @@ export class TouchControls {
     this.stickId = null;
     this.input.stick = null;
     this.stickBase.classList.remove('is-on');
-  }
-}
-
-function toggleFullscreen(): void {
-  const d = document as Document & { webkitFullscreenElement?: Element; webkitExitFullscreen?: () => void };
-  const root = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
-  try {
-    if (document.fullscreenElement || d.webkitFullscreenElement) (document.exitFullscreen?.bind(document) ?? d.webkitExitFullscreen)?.();
-    else if (root.requestFullscreen) void root.requestFullscreen().catch(() => undefined);
-    else root.webkitRequestFullscreen?.();
-  } catch {
-    // iOS 사파리 등 지원하지 않으면 무시
   }
 }

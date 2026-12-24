@@ -10,19 +10,28 @@ import { stutterText } from '../../sim/SpeechChallenge';
 import type { Camera2D } from '../Camera2D';
 import type { PresentationState } from '../PresentationState';
 import type { Settings } from '../Settings';
+import { relabel } from '../../core/keys';
 import { layerOf } from '../../world/World';
 import { epilogueKeys } from '../../gameplay/Story';
 import { coversAny, el, escapeHtml, setHtml, setText, show } from './dom';
 import { itemIcon } from './icons';
+import { contextHints } from './keyHints';
+import { focusFirst, setOpen } from './MenuNav';
 
 // 플레이 화면 HTML 오버레이. 배터리·스트레스 수치는 보여주지 않는다 (디버그 패널 전용).
 // 상태는 말투·떨림·가려짐 같은 '감각'으로 드러낸다. 예외: 스트레스는 숫자 없는 게이지로 보여준다 (설정에서 끌 수 있음).
 
 export type Screen = 'title' | 'game';
-export type TitleAction = 'start' | 'new' | 'vacation' | 'difficulty';
+
+/** 지금 쓰는 장치의 키·버튼 이름 (바꾼 키, 게임패드) */
+export interface KeyLabeler {
+  /** 게임패드를 쓰는 중인지 (버튼 모양으로) */
+  readonly pad: boolean;
+  /** 문구 속 [F] 같은 기본 키 → 보여 줄 이름. 이 상황에 그 키가 없으면 null */
+  label(code: string): string | null;
+}
 
 export class GameUI {
-  onTitleAction: ((action: TitleAction) => void) | null = null;
   onScreenCode: ((code: string) => void) | null = null;
   onDialogueStance: ((stance: DialogueStance) => void) | null = null;
   onDialogueExcuse: ((id: ExcuseId) => void) | null = null;
@@ -30,6 +39,10 @@ export class GameUI {
   onWorkMute: (() => void) | null = null;
   onSpeechBreath: (() => void) | null = null;
   onMorningPrep: ((id: string) => void) | null = null;
+  /** 전체 화면(하루 시작·밤 정산)에서 뒤로: 일시정지 메뉴 */
+  onScreenBack: (() => void) | null = null;
+  /** 주간 리포트를 마치고 타이틀로 */
+  onToTitle: (() => void) | null = null;
   private readonly root = el('div', 'ui', document.body);
   private readonly memo = el('div', 'memo', this.root);
   private readonly memoHead = el('div', 'memo__head', this.memo);
@@ -63,24 +76,31 @@ export class GameUI {
   private readonly moodGroup = el('div', 'gauges__group', this.gauges);
   private readonly symptomGroup = el('div', 'gauges__group gauges__group--symptoms', this.gauges);
   private readonly bars: { key: string; get: (s: GameSession) => number; row: HTMLElement; fill: HTMLElement; shown: number }[] = [];
-  private readonly optionInputs = new Map<string, HTMLInputElement>();
   private readonly screen = el('div', 'screen', document.body);
   private screenKind = '';
   private screenShownAt = 0;
   private readonly mapEl = el('div', 'map', document.body);
   private readonly mapCanvas = el('canvas', 'map__canvas', this.mapEl);
-  private readonly optionsEl = el('div', 'options', document.body);
   private mapOpen = false;
   /** 도시 전체 보기 (아니면 내 주변을 크게) */
   private mapCity = false;
   private minimap: HTMLCanvasElement | null = null;
+  /** 밤 정산·주간 리포트는 쪽으로 나눠 넘긴다 */
+  private page = 0;
+  private pageCount = 1;
+  private pageOf: object | null = null;
+  /** 가방 막대에서 게임패드 십자키로 고른 칸 */
+  slotCursor = 0;
 
   constructor(
     private readonly cfg: GameConfig,
     private readonly settings: Settings,
     private readonly onSettings: (s: Settings) => void,
+    private readonly keys: KeyLabeler,
   ) {
-    setText(this.hint, this.tx('hud.controls'));
+    this.screen.dataset['menu'] = '';
+    this.screen.dataset['level'] = '1';
+    this.screen.addEventListener('menuback', () => this.onScreenBack?.());
     el('span', 'gauge__label', this.energyRow, this.tx('hud.energy'));
     this.energyFill = el('div', 'gauge__fill', el('div', 'gauge__bar', this.energyRow));
     this.drainEl = el('span', 'gauge__drain', this.energyRow);
@@ -93,7 +113,6 @@ export class GameUI {
     for (const m of moods) bar(this.moodGroup, m, (s) => s.snapshot[m] / 100);
     for (const sy of ['flush', 'stutter', 'sweat', 'migraine'] as const) bar(this.symptomGroup, sy, (s) => s.snapshot[sy]);
     bar(this.symptomGroup, 'hurry', (s) => s.hurry);
-    this.buildOptions();
     el('div', 'map__title', this.mapEl, this.tx('map.title'));
     const zoom = el('button', 'map__zoom', this.mapEl, this.tx('map.zoom'));
     zoom.dataset['code'] = 'KeyZ';
@@ -108,10 +127,12 @@ export class GameUI {
         this.onMorningPrep?.(prepBtn.dataset['prep']!);
         return;
       }
-      const titleBtn = target?.closest<HTMLButtonElement>('[data-title-action]');
-      if (titleBtn) {
-        this.finishScreenTransition();
-        this.onTitleAction?.(titleBtn.dataset['titleAction'] as TitleAction);
+      if (target?.closest('[data-page-next]')) {
+        this.advancePage();
+        return;
+      }
+      if (target?.closest('[data-to-title]')) {
+        this.onToTitle?.();
         return;
       }
       const codeBtn = target?.closest<HTMLButtonElement>('[data-screen-code]');
@@ -147,6 +168,7 @@ export class GameUI {
         this.onSpeechBreath?.();
       }
     });
+    this.hideAll();
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       if (this.screen.style.display === 'none' || this.screen.classList.contains('screen--instant')) return;
@@ -162,7 +184,13 @@ export class GameUI {
         ? t(this.cfg.text, `${key}.touch`, vars)
         : t(this.cfg.text, key, vars);
     // keep-all에서도 한글과 바로 붙은 여는 괄호 사이가 끊기지 않게 단어 결합자(WJ)를 넣는다
-    return text.replace(/([가-힣])\(/g, '$1\u2060(');
+    return relabel(text, (code) => this.keys.label(code)).replace(/([가-힣])\(/g, '$1\u2060(');
+  }
+
+  /** 키 모양: 키보드면 네모, 게임패드면 둥근 버튼. 이 장치에 없으면 비운다 */
+  private kbd(code: string, fallback = ''): string {
+    const name = this.keys.label(code) ?? fallback;
+    return name ? `<kbd class="${this.keys.pad ? 'pad' : ''}">${escapeHtml(name)}</kbd>` : '';
   }
 
   private get touch(): boolean {
@@ -196,38 +224,26 @@ export class GameUI {
     return this.mapOpen;
   }
 
-  get optionsOpen(): boolean {
-    return this.optionsEl.style.display === 'flex';
-  }
-
-  toggleOptions(): void {
-    const open = !this.optionsOpen;
-    if (!open && document.activeElement instanceof HTMLElement && this.optionsEl.contains(document.activeElement)) {
-      document.activeElement.blur();
-    }
-    this.optionsEl.dataset['open'] = open ? '1' : '0';
-    show(this.optionsEl, open, 'flex');
-  }
-
   /** 진행 중인 전체 화면 페이드 애니메이션을 즉시 끝낸다 */
   finishScreenTransition(): void {
     if (this.screen.style.display !== 'none') this.screen.classList.add('screen--instant');
   }
 
-  private setScreenContent(kind: string, html: string): void {
+  /** page: 같은 화면의 다른 쪽이면 새 화면처럼 다시 떠오른다 */
+  private setScreenContent(kind: string, html: string, page = 0): void {
     const visible = html !== '';
-    const sameScreen = visible && this.screenKind === kind && this.screen.style.display !== 'none';
+    const kindPage = `${kind}:${page}`;
+    const sameScreen = visible && this.screenKind === kindPage && this.screen.style.display !== 'none';
     const active =
       document.activeElement instanceof HTMLElement && this.screen.contains(document.activeElement)
         ? document.activeElement
         : null;
-    const focusTitleAction = active?.dataset['titleAction'];
     const focusScreenCode = active?.dataset['screenCode'];
     const focusPrep = active?.dataset['prep'];
     show(this.screen, visible, 'flex');
     this.screen.dataset['kind'] = kind;
-    this.screen.dataset['open'] = visible ? '1' : '0';
-    this.screenKind = visible ? kind : '';
+    setOpen(this.screen, visible);
+    this.screenKind = visible ? kindPage : '';
     if (!visible) {
       active?.blur();
       this.screen.classList.remove('screen--instant');
@@ -241,10 +257,13 @@ export class GameUI {
     }
     const changed = this.screen.dataset['html'] !== html;
     setHtml(this.screen, html);
+    if (!sameScreen) {
+      this.screen.scrollTop = 0;
+      // 게임패드로 넘겨 온 화면은 바로 고를 수 있게
+      if (this.keys.pad) focusFirst(this.screen);
+    }
     if (changed && sameScreen) {
-      if (focusTitleAction) {
-        this.screen.querySelector<HTMLButtonElement>(`[data-title-action="${focusTitleAction}"]`)?.focus({ preventScroll: true });
-      } else if (focusScreenCode) {
+      if (focusScreenCode) {
         this.screen.querySelector<HTMLButtonElement>(`[data-screen-code="${focusScreenCode}"]`)?.focus({ preventScroll: true });
       } else if (focusPrep) {
         this.screen.querySelector<HTMLButtonElement>(`[data-prep="${focusPrep}"]`)?.focus({ preventScroll: true });
@@ -294,6 +313,7 @@ export class GameUI {
 
   private updateHotbar(s: GameSession, playing: boolean): void {
     const slots = s.bagSlots();
+    this.slotCursor = Math.max(0, Math.min(slots.length - 1, this.slotCursor));
     const free = s.mode.kind === 'free' || s.mode.kind === 'peephole';
     const visible = playing && free && slots.length > 0;
     show(this.hotbar, visible, 'flex');
@@ -312,31 +332,54 @@ export class GameUI {
         else if (brk) state = this.tx('item.state.busy');
         else if (d.usesPerDay && s.usesLeft(id) <= 0) state = this.tx('item.state.done');
         const fill = using ? `<i class="hotbar__fill" style="width:${((brk.time / brk.dur) * 100).toFixed(0)}%"></i>` : '';
-        const cls = ['hotbar__slot', using ? 'hotbar__slot--using' : '', state && !using ? 'hotbar__slot--off' : ''].join(' ');
-        return `<button class="${cls}" data-code="Digit${i + 1}">${fill}<kbd>${i + 1}</kbd>${itemIcon(d.icon, 30)}<span class="hotbar__text"><b>${escapeHtml(this.tx(d.nameKey))} <em>${escapeHtml(count)}</em></b><small>${escapeHtml(state || this.effectText(d))}</small></span></button>`;
+        const picked = this.keys.pad && i === this.slotCursor;
+        const cls = ['hotbar__slot', picked ? 'hotbar__slot--picked' : '', using ? 'hotbar__slot--using' : '', state && !using ? 'hotbar__slot--off' : ''].join(' ');
+        return `<button class="${cls}" data-code="Digit${i + 1}">${fill}${this.keys.pad ? (picked ? this.kbd('#slotUse') : '') : `<kbd>${i + 1}</kbd>`}${itemIcon(d.icon, 30)}<span class="hotbar__text"><b>${escapeHtml(this.tx(d.nameKey))} <em>${escapeHtml(count)}</em></b><small>${escapeHtml(state || this.effectText(d))}</small></span></button>`;
       })
       .join('');
     setHtml(this.hotbar, `${html}<span class="hotbar__bag">🎒 ${s.bagCount()}/${this.cfg.items.bagMax}</span>`);
   }
 
-  // ───────────────────────── 타이틀 ─────────────────────────
-
-  /** difficulty: 새로 시작할 때의 '나는 이만큼 지친다' (balance.difficulty의 id) */
-  showTitle(continueDay: string | null, difficulty = 'normal'): void {
-    const diff = this.cfg.balance.difficulty.find((d) => d.id === difficulty) ?? this.cfg.balance.difficulty[0]!;
+  /** 타이틀로 나갈 때: 게임 화면의 모든 창을 걷는다 */
+  hideAll(): void {
     show(this.root, false);
-    const html = `<div class="screen__box">
-        <h1 class="screen__title">${escapeHtml(this.tx('screen.title'))}</h1>
-        <p class="screen__body">${escapeHtml(this.tx('screen.subtitle'))}</p>
-        <div class="screen__menu">
-          <button type="button" class="screen__btn screen__btn--primary" data-title-action="start">${escapeHtml(continueDay ? this.tx('screen.continue', { day: continueDay }) : this.tx('screen.start'))}</button>
-          ${continueDay ? `<button type="button" class="screen__btn" data-title-action="new">${escapeHtml(this.tx('screen.newGame'))}</button>` : ''}
-          ${this.cfg.vacationDay ? `<button type="button" class="screen__btn screen__btn--vacation" data-title-action="vacation">${escapeHtml(this.tx('screen.vacation'))}</button>` : ''}
-          <button type="button" class="screen__btn screen__btn--diff" data-title-action="difficulty">${escapeHtml(this.tx('diff.title', { name: this.tx(diff.nameKey) }))} — ${escapeHtml(this.tx(diff.descKey))}</button>
-        </div>
-        <p class="screen__warn">${escapeHtml(this.tx('screen.photosensitive'))}</p>
-      </div>`;
-    this.setScreenContent('title', html);
+    this.setScreenContent('', '');
+    this.closeMap();
+    show(this.mapEl, false);
+    for (const i of this.toastItems) i.el.remove();
+    this.toastItems.length = 0;
+    this.pageOf = null;
+  }
+
+  // ───────────────────────── 쪽 넘기기 ─────────────────────────
+
+  /** 밤 정산·주간 리포트에 아직 읽지 않은 쪽이 있으면 넘기고 true (확인 키를 게임에 넘기지 않는다) */
+  interceptConfirm(): boolean {
+    if (!this.hasMorePages) return false;
+    this.advancePage();
+    return true;
+  }
+
+  get hasMorePages(): boolean {
+    return this.pageOf !== null && this.page < this.pageCount - 1;
+  }
+
+  private advancePage(): void {
+    this.page = Math.min(this.pageCount - 1, this.page + 1);
+  }
+
+  /** 여러 쪽짜리 화면: 위에 점, 아래에 '계속'. 마지막 쪽의 버튼은 last */
+  private paged(owner: object, pages: string[], last: string): string {
+    if (this.pageOf !== owner) {
+      this.pageOf = owner;
+      this.page = 0;
+    }
+    this.pageCount = pages.length;
+    this.page = Math.min(this.page, pages.length - 1);
+    const dots = pages.map((_, i) => `<i class="${i === this.page ? 'is-on' : i < this.page ? 'is-done' : ''}"></i>`).join('');
+    const end = this.page === pages.length - 1;
+    const next = `<button type="button" class="screen__btn screen__btn--primary" data-page-next data-autofocus>${escapeHtml(this.tx('menu.next'))}${this.kbd('Enter')}</button>`;
+    return `<div class="screen__box screen__box--report"><div class="pager" aria-hidden="true">${dots}</div>${pages[this.page]!}${end ? last : next}</div>`;
   }
 
   // ───────────────────────── 매 프레임 ─────────────────────────
@@ -363,7 +406,7 @@ export class GameUI {
     this.updateStatus(s);
     this.updateStress(dt, s, playing);
     this.updateSymptoms(dt, s, playing);
-    show(this.hint, playing && this.settings.controlsHint);
+    this.updateHints(s, playing);
     this.updateMap(s);
     this.updateCovering(s, cam, playing);
   }
@@ -422,7 +465,7 @@ export class GameUI {
     if (!leave.allowed) return `<p class="screen__leave">${escapeHtml(this.tx(leave.noteKey))}</p>`;
     const left = s.cfg.balance.leave.perWeek - s.leaveUsed;
     if (left <= 0) return `<p class="screen__leave">${escapeHtml(this.tx('leave.none'))}</p>`;
-    return `<button type="button" class="screen__btn screen__btn--leave" data-screen-code="KeyL">${escapeHtml(this.tx('leave.offer', { n: left }))}</button>`;
+    return `<button type="button" class="screen__btn screen__btn--leave" data-screen-code="KeyL">${this.keys.pad ? '' : '<kbd>L</kbd>'}${escapeHtml(this.tx('leave.offer', { n: left }))}</button>`;
   }
 
   /** 하루 시작 화면: 오늘만의 작은 사건 */
@@ -448,10 +491,22 @@ export class GameUI {
   /** [H] 단축키 안내 켜기·끄기 (설정에 저장) */
   toggleHints(): void {
     this.settings.controlsHint = !this.settings.controlsHint;
-    const box = this.optionInputs.get('controlsHint');
-    if (box) box.checked = this.settings.controlsHint;
     this.onSettings(this.settings);
     this.toast(this.settings.controlsHint ? 'hud.hintsShown' : 'hud.hintsHidden');
+  }
+
+  /** 화면 아래: 지금 쓸모 있는 키만 */
+  private updateHints(s: GameSession, playing: boolean): void {
+    const hints = playing && this.settings.controlsHint && !this.touch && !this.mapOpen ? contextHints(s) : [];
+    show(this.hint, hints.length > 0, 'flex');
+    if (!hints.length) return;
+    const html = hints
+      .map((h) => {
+        const keys = this.keys.pad && h.textKey === 'hint.move' ? '<kbd class="pad">L</kbd>' : h.codes.map((c) => this.kbd(c)).join('');
+        return keys ? `<span class="hint__item${h.hot ? ' is-hot' : ''}">${keys}${escapeHtml(this.tx(h.textKey))}</span>` : '';
+      })
+      .join('');
+    setHtml(this.hint, html);
   }
 
   private updateMemo(s: GameSession): void {
@@ -588,8 +643,8 @@ export class GameUI {
     const visible = playing && (s.mode.kind === 'free' || s.mode.kind === 'peephole') && pr !== null && !s.phoneOpen;
     show(this.prompt, visible);
     if (!visible || !pr) return;
-    // 터치 화면에는 [F] 대신 오른쪽 '상호작용' 버튼을 누른다
-    setText(this.prompt, this.touch ? `👆 ${this.tx(pr.labelKey)}` : `[F] ${this.tx(pr.labelKey)}`);
+    // 터치 화면에는 키 대신 오른쪽 '상호작용' 버튼을 누른다
+    setHtml(this.prompt, `${this.touch ? '👆 ' : this.kbd('KeyF')}${escapeHtml(this.tx(pr.labelKey))}`);
     const sp = cam.toScreen(pr.at);
     this.prompt.style.transform = `translate(${Math.round(sp.x)}px, ${Math.round(sp.y - 34)}px) translate(-50%, -100%)`;
   }
@@ -769,7 +824,7 @@ export class GameUI {
     const myLine = m.myLine && m.myLineTime < 1.6 ? this.tx(m.myLine) : '';
     const shownMy = myLine && s.sim.somatic.active('stutter') ? stutterText(myLine) : myLine;
     const choices = replies
-      .map((r, i) => `<li data-code="Digit${i + 1}" class="${b.inWindow && (r === 'exit' ? line.kind === 'opening' : true) ? 'hot' : ''}"><kbd>${i + 1}</kbd>${escapeHtml(this.tx(`dialogue.reply.${r}`))}</li>`)
+      .map((r, i) => `<li data-code="Digit${i + 1}" class="${b.inWindow && (r === 'exit' ? line.kind === 'opening' : true) ? 'hot' : ''}">${this.kbd(`Digit${i + 1}`, String(i + 1))}${escapeHtml(this.tx(`dialogue.reply.${r}`))}</li>`)
       .join('');
     const smile = ally ? '' : `<span class="dlg__smile">${escapeHtml(this.tx('dialogue.smile'))}</span>`;
     const sos = !ally && !s.sosUsed && s.sim.life.get('bond') >= this.cfg.balance.sos.bondMin ? `<span>${escapeHtml(this.tx('dialogue.sos'))}</span>` : '';
@@ -921,7 +976,7 @@ export class GameUI {
     const g = m.game;
     const keys = ['A', 'S', 'D', 'F', 'G', 'H', 'J'];
     const names = [1, 2, 3, 4, 5, 6, 7].map((i) => this.tx(`touch.note${i}`));
-    const k = keys.map((key, i) => `<div class="key ${g.expected === i ? 'next' : ''} ${g.lastNote === i ? (g.lastCorrect ? 'ok' : 'miss') : ''}"><span>${names[i]}</span><kbd>${key}</kbd></div>`).join('');
+    const k = keys.map((key, i) => `<div class="key ${g.expected === i ? 'next' : ''} ${g.lastNote === i ? (g.lastCorrect ? 'ok' : 'miss') : ''}"><span>${names[i]}</span>${this.kbd(`Key${key}`, key)}</div>`).join('');
     return `<div class="piano">
       <div class="piano__title">${escapeHtml(this.tx('piano.title'))} · ${g.index}/${g.melody.length}</div>
       <div class="piano__keys">${k}</div>
@@ -935,12 +990,12 @@ export class GameUI {
       .map((i) => {
         const st = g.state(i);
         const k = Math.min(1, g.slots[i]!.t / (g.cookSec + g.burnSec));
-        return `<div class="meat meat--${st}" style="--k:${k.toFixed(2)}"><kbd>${i + 1}</kbd></div>`;
+        return `<div class="meat meat--${st}" style="--k:${k.toFixed(2)}">${this.kbd(`Digit${i + 1}`, String(i + 1))}</div>`;
       })
       .join('');
     const distractPct = Math.min(100, Math.round((m.distractedFor / 4) * 100));
     const distract = `<div class="grill__distract ${m.distractedFor > 0 ? 'is-now' : ''}"><span>${escapeHtml(this.tx('dinner.distract.label'))}: ${escapeHtml(this.tx(m.distractedFor > 0 ? 'dinner.distract.now' : 'dinner.distract.watch'))}</span><b class="grill__dbar"><i style="width:${distractPct}%"></i></b></div>`;
-    const leave = m.toastDone ? `<button type="button" class="grill__leave ${m.distractedFor > 0 ? 'now' : ''}" data-code="KeyF">[F] ${escapeHtml(this.tx(m.distractedFor > 0 ? 'dinner.leaveNow' : 'dinner.leave'))}</button>` : '';
+    const leave = m.toastDone ? `<button type="button" class="grill__leave ${m.distractedFor > 0 ? 'now' : ''}" data-code="KeyF">${this.kbd('KeyF')}${escapeHtml(this.tx(m.distractedFor > 0 ? 'dinner.leaveNow' : 'dinner.leave'))}</button>` : '';
     return `<div class="grill">
       <div class="grill__slots">${slots}</div>
       ${distract}
@@ -1093,9 +1148,9 @@ export class GameUI {
     if (s.vacation) return '';
     const ids = ['mirror', 'coffee', 'cat', 'early'] as const;
     const cards = ids
-      .map((id) => {
+      .map((id, i) => {
         const on = s.morningPreps.has(id);
-        return `<button type="button" class="prep__card ${on ? 'is-on' : ''}" data-prep="${id}"><b>${escapeHtml(this.tx(`prep.${id}`))}</b><small>${escapeHtml(this.tx(`prep.${id}.desc`))}</small></button>`;
+        return `<button type="button" class="prep__card ${on ? 'is-on' : ''}" data-prep="${id}"><b>${this.keys.pad || this.touch ? '' : `<kbd>${i + 1}</kbd>`}${escapeHtml(this.tx(`prep.${id}`))}</b><small>${escapeHtml(this.tx(`prep.${id}.desc`))}</small></button>`;
       })
       .join('');
     return `<div class="prep"><p class="prep__title">${escapeHtml(this.tx('prep.title'))} · ${s.morningPreps.size}/2</p><div class="prep__grid">${cards}</div></div>`;
@@ -1109,16 +1164,19 @@ export class GameUI {
     let kind = m.kind as string;
     switch (m.kind) {
       case 'dayIntro':
-        html = `<div class="screen__box">
-          <p class="screen__kicker">${escapeHtml(this.tx(s.day.weekdayKey, { n: s.vacationDayCount }))} · ${escapeHtml(formatTime(s.clock.minutes))}</p>
-          <h1 class="screen__title">${escapeHtml(this.tx(s.day.titleKey))}</h1>
-          <p class="screen__body">${escapeHtml(this.tx(s.day.introKey))}</p>
-          ${this.happeningsHtml(s)}
-          ${this.leaveHtml(s)}
-          ${this.morningPrepHtml(s)}
-          ${s.dayIndex === 0 ? `<p class="screen__gauges">${escapeHtml(this.tx('intro.gauges'))}</p>` : ''}
-          <button type="button" class="screen__btn screen__btn--primary" data-screen-code="Enter">${escapeHtml(this.tx('screen.dayIntro.hint'))}</button>
-          <p class="screen__hint screen__keys">${escapeHtml(this.tx('hud.controls'))}</p>
+        html = `<div class="screen__box screen__box--day">
+          <div class="day__head">
+            <p class="day__week">${escapeHtml(this.tx(s.day.weekdayKey, { n: s.vacationDayCount }))}<span>${escapeHtml(formatTime(s.clock.minutes))}</span></p>
+            <h1 class="screen__title">${escapeHtml(this.tx(s.day.titleKey))}</h1>
+            <p class="screen__body">${escapeHtml(this.tx(s.day.introKey))}</p>
+            ${this.happeningsHtml(s)}
+            ${s.dayIndex === 0 && !s.vacation ? `<p class="screen__gauges">${escapeHtml(this.tx('intro.gauges'))}</p>` : ''}
+          </div>
+          <div class="day__plan">
+            ${this.morningPrepHtml(s)}
+            ${this.leaveHtml(s)}
+            ${this.primary('screen.dayIntro.hint', 'Enter')}
+          </div>
         </div>`;
         break;
       case 'burnout':
@@ -1126,12 +1184,12 @@ export class GameUI {
         else
           html = `<div class="screen__box"><h1 class="screen__title">${escapeHtml(this.tx('result.burnout.title'))}</h1>
             <p class="screen__body">${escapeHtml(this.tx('result.burnout.body'))}</p>
-            <button type="button" class="screen__btn screen__btn--primary" data-screen-code="Enter">${escapeHtml(this.tx('result.wakeHome'))}</button></div>`;
+            ${this.primary('result.wakeHome', 'Enter')}</div>`;
         break;
       case 'collapse':
         html = `<div class="screen__box"><h1 class="screen__title">${escapeHtml(this.tx('result.collapse.title'))}</h1>
           <p class="screen__body">${escapeHtml(this.tx(`result.collapse.${m.stat}`))}</p>
-          <button type="button" class="screen__btn screen__btn--primary" data-screen-code="KeyR">${escapeHtml(this.tx('result.retry'))}</button></div>`;
+          ${this.primary('result.retry', 'KeyR')}</div>`;
         break;
       case 'night':
         html = this.nightHtml(s, m);
@@ -1142,23 +1200,31 @@ export class GameUI {
       default:
         kind = '';
     }
-    this.setScreenContent(kind, html);
+    if (m.kind !== 'night' && m.kind !== 'final') this.pageOf = null;
+    this.setScreenContent(kind, html, this.pageOf ? this.page : 0);
   }
 
+  private primary(textKey: string, code: string): string {
+    return `<button type="button" class="screen__btn screen__btn--primary" data-screen-code="${code}" data-autofocus>${escapeHtml(this.tx(textKey))}${this.kbd(code)}</button>`;
+  }
+
+  /** 오늘(한 주)의 기록: 한 칸씩 차례로 떠오른다. 0인 것은 흐리게 */
   private reportRows(r: ReturnType<typeof mergeReports>): string {
-    const row = (label: string, value: string) => `<tr><th>${escapeHtml(this.tx(label))}</th><td>${escapeHtml(value)}</td></tr>`;
-    const n = (v: number) => this.tx('report.unit.count', { n: v });
-    return [
-      row('report.smalltalkAvoided', n(r.smalltalkAvoided)),
-      row('report.smalltalkEndured', n(r.smalltalkEndured)),
-      row('report.parried', n(r.parried)),
-      row('report.silence', this.tx('report.unit.sec', { n: Math.round(r.silenceSec) })),
-      row('report.mandatory', n(r.mandatoryDone.length)),
-      row('report.calls', `${r.callsAnswered} / ${r.callsAvoided}`),
-      row('report.messages', `${r.messagesReplied} / ${r.messagesIgnored}`),
-      row('report.recovered', n(Math.round(r.recoveredBattery))),
-      row('report.favors', n(r.favorsDone ?? 0)),
-    ].join('');
+    let i = 0;
+    const card = (label: string, value: string, zero: boolean) =>
+      `<li class="stat${zero ? ' stat--zero' : ''}" style="--i:${i++}"><b>${escapeHtml(value)}</b><span>${escapeHtml(this.tx(label))}</span></li>`;
+    const n = (label: string, v: number) => card(label, this.tx('report.unit.count', { n: v }), v === 0);
+    return `<ul class="stats">${[
+      n('report.smalltalkAvoided', r.smalltalkAvoided),
+      n('report.smalltalkEndured', r.smalltalkEndured),
+      n('report.parried', r.parried),
+      card('report.silence', this.tx('report.unit.sec', { n: Math.round(r.silenceSec) }), r.silenceSec < 0.5),
+      n('report.mandatory', r.mandatoryDone.length),
+      card('report.calls', `${r.callsAnswered} / ${r.callsAvoided}`, r.callsAnswered + r.callsAvoided === 0),
+      card('report.messages', `${r.messagesReplied} / ${r.messagesIgnored}`, r.messagesReplied + r.messagesIgnored === 0),
+      card('report.recovered', String(Math.round(r.recoveredBattery)), r.recoveredBattery < 0.5),
+      n('report.favors', r.favorsDone ?? 0),
+    ].join('')}</ul>`;
   }
 
   private lifeBars(values: Record<string, number>, before?: Record<string, number>): string {
@@ -1167,7 +1233,7 @@ export class GameUI {
         const v = Math.round(values[id] ?? 0);
         const d = before ? v - Math.round(before[id] ?? 0) : 0;
         const delta = d ? `<em class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '+' : ''}${d}</em>` : '';
-        return `<div class="life"><span>${escapeHtml(this.tx(`life.${id}`))}</span><div class="life__bar"><div style="width:${v}%"></div></div>${delta}</div>`;
+        return `<div class="life"><span>${escapeHtml(this.tx(`life.${id}`))}</span><div class="life__bar"><div style="width:${v}%;--from:${before ? Math.round(before[id] ?? 0) : 0}%"></div></div>${delta}</div>`;
       })
       .join('');
   }
@@ -1182,20 +1248,19 @@ export class GameUI {
       .join('');
     const night = m.breakdown.map((b) => `<li>${escapeHtml(this.tx(b.key))} <b>${b.delta > 0 ? '+' : ''}${b.delta}</b></li>`).join('');
     const comfort = this.tx(`report.comfort.${s.dayIndex % 4}`);
-    return `<div class="screen__box screen__box--report">
-      <p class="screen__kicker">${escapeHtml(this.tx('night.title', { weekday: this.tx(s.day.weekdayKey, { n: s.vacationDayCount }) }))}</p>
-      <p class="screen__body">${escapeHtml(this.tx('night.body'))}</p>
-      <table class="report">${this.reportRows(r)}</table>
-      <h3>${escapeHtml(this.tx('report.life'))}</h3>
-      ${this.lifeBars(m.lifeEnd, r.lifeStart)}
-      ${this.whyHtml(s)}
-      ${this.peopleTodayHtml(s)}
-      ${settle ? `<ul class="settle">${settle}</ul>` : ''}
-      <ul class="settle">${night}<li><span>${escapeHtml(this.tx('night.nextMax'))}</span> <b class="nextmax"><span style="width:${m.nextMax}%"></span></b></li></ul>
-      ${this.perkChoiceHtml(m)}
-      <p class="screen__comfort">${escapeHtml(comfort)}</p>
-      <button type="button" class="screen__btn screen__btn--primary" data-screen-code="Enter">${escapeHtml(this.tx('night.next'))}</button>
-    </div>`;
+    const head = (sub: string) => `<p class="screen__kicker">${escapeHtml(this.tx('night.title', { weekday: this.tx(s.day.weekdayKey, { n: s.vacationDayCount }) }))}</p><h2 class="night__title">${escapeHtml(this.tx(sub))}</h2>`;
+    const people = this.peopleTodayHtml(s);
+    const pages = [
+      `${head('night.page.day')}<p class="screen__body">${escapeHtml(this.tx('night.body'))}</p>${this.reportRows(r)}`,
+      `${head('report.life')}${this.lifeBars(m.lifeEnd, r.lifeStart)}${this.whyHtml(s)}${settle ? `<ul class="settle">${settle}</ul>` : ''}`,
+      `${head('night.page.tomorrow')}
+        <ul class="settle">${night}</ul>
+        <div class="nextmax__row"><span>${escapeHtml(this.tx('night.nextMax'))}</span><b class="nextmax"><span style="width:${m.nextMax}%"></span></b></div>
+        ${people}
+        ${this.perkChoiceHtml(m)}
+        <p class="screen__comfort">${escapeHtml(comfort)}</p>`,
+    ];
+    return this.paged(m, pages, this.primary('night.next', 'Enter'));
   }
 
   /** 밤: 오늘 익힐 기술 셋 중 하나 (고른 뒤엔 그것만 밝게) */
@@ -1205,7 +1270,7 @@ export class GameUI {
       .map((id, i) => {
         const d = this.cfg.perks.list.find((k) => k.id === id)!;
         const cls = m.perkChosen ? (m.perkChosen === id ? 'perk__card perk__card--on' : 'perk__card perk__card--off') : 'perk__card';
-        return `<button class="${cls}" data-code="Digit${i + 1}"><kbd>${i + 1}</kbd><b>${escapeHtml(this.tx(d.nameKey))}</b><small>${escapeHtml(this.tx(d.descKey))}</small></button>`;
+        return `<button type="button" class="${cls}" data-screen-code="Digit${i + 1}"${i === 0 && !m.perkChosen ? ' data-autofocus' : ''}>${this.keys.pad || this.touch ? '' : `<kbd>${i + 1}</kbd>`}<b>${escapeHtml(this.tx(d.nameKey))}</b><small>${escapeHtml(this.tx(d.descKey))}</small></button>`;
       })
       .join('');
     return `<h3>${escapeHtml(this.tx('perk.title'))}</h3><div class="perk">${cards}</div>`;
@@ -1278,20 +1343,22 @@ export class GameUI {
 
   private finalHtml(s: GameSession, m: Extract<Mode, { kind: 'final' }>): string {
     const total = mergeReports(m.reports);
-    return `<div class="screen__box screen__box--report">
-      <h1 class="screen__title">${escapeHtml(this.tx('final.title'))}</h1>
-      <p class="screen__body">${escapeHtml(this.tx('final.body'))}</p>
-      <table class="report">${this.reportRows(total)}</table>
-      <h3>${escapeHtml(this.tx('report.life'))}</h3>
-      ${this.lifeBars(s.sim.life.all())}
-      <p class="rep__overall">${escapeHtml(this.tx('quiet.mapCount', { n: s.quietFound.size, max: this.cfg.quietSpots.spots.length }))}</p>
-      ${this.peopleHtml(s)}
-      ${this.perksHtml(s)}
-      ${this.achievementsHtml(s)}
-      ${this.epilogueHtml(s)}
-      <p class="screen__comfort">${escapeHtml(this.tx('report.comfort.2'))}</p>
-      <button type="button" class="screen__btn screen__btn--primary" data-screen-code="KeyR">${escapeHtml(this.tx('final.restart'))}</button>
-    </div>`;
+    const pages = [
+      `<div class="final__hero"><h1 class="screen__title">${escapeHtml(this.tx('final.title'))}</h1><p class="screen__body">${escapeHtml(this.tx('final.body'))}</p></div>`,
+      `<h2 class="night__title">${escapeHtml(this.tx('final.page.week'))}</h2>${this.reportRows(total)}
+        <h3>${escapeHtml(this.tx('report.life'))}</h3>${this.lifeBars(s.sim.life.all())}`,
+      `${this.peopleHtml(s)}
+        <p class="rep__overall">${escapeHtml(this.tx('quiet.mapCount', { n: s.quietFound.size, max: this.cfg.quietSpots.spots.length }))}</p>
+        ${this.perksHtml(s)}`,
+      this.achievementsHtml(s),
+      `<div class="final__hero">${this.epilogueHtml(s)}<p class="screen__comfort">${escapeHtml(this.tx('report.comfort.2'))}</p></div>`,
+    ];
+    return this.paged(
+      m,
+      pages,
+      `<button type="button" class="screen__btn screen__btn--primary" data-to-title data-autofocus>${escapeHtml(this.tx('final.toTitle'))}</button>
+       <button type="button" class="screen__btn screen__btn--quiet" data-screen-code="KeyR">${escapeHtml(this.tx('final.restart'))}</button>`,
+    );
   }
 
   /** 한 주의 이야기 줄기마다 결말 한 줄, 그리고 일요일 아침의 맺음말 */
@@ -1301,72 +1368,6 @@ export class GameUI {
     return `<h3>${escapeHtml(this.tx('final.epilogue'))}</h3>
       <ul class="screen__epilogue">${lines.join('')}</ul>
       <p class="screen__closing">${escapeHtml(this.tx(s.cfg.story.closingKey))}</p>`;
-  }
-
-  // ───────────────────────── 설정 ─────────────────────────
-
-  private buildOptions(): void {
-    const s = this.settings;
-    const box = el('div', 'options__box', this.optionsEl);
-    el('h2', 'options__title', box, this.tx('options.title'));
-    const slider = (key: 'distortion' | 'master' | 'heartbeat' | 'tinnitus', label: string) => {
-      const row = el('label', 'options__row', box);
-      el('span', '', row, this.tx(label));
-      const input = el('input', '', row);
-      input.type = 'range';
-      input.min = '0';
-      input.max = '1';
-      input.step = '0.05';
-      input.value = String(s[key]);
-      input.addEventListener('input', () => {
-        s[key] = Number(input.value);
-        this.onSettings(s);
-      });
-    };
-    const toggle = (key: 'shake' | 'chromatic' | 'flash' | 'visualCues' | 'stressGauge' | 'symptomGauge' | 'controlsHint' | 'view25d' | 'view3d' | 'softGlow', label: string) => {
-      const row = el('label', 'options__row', box);
-      el('span', '', row, this.tx(label));
-      const input = el('input', '', row);
-      input.type = 'checkbox';
-      input.checked = s[key];
-      this.optionInputs.set(key, input);
-      input.addEventListener('change', () => {
-        s[key] = input.checked;
-        this.onSettings(s);
-      });
-    };
-    slider('distortion', 'options.distortion');
-    toggle('shake', 'options.shake');
-    toggle('chromatic', 'options.chromatic');
-    toggle('flash', 'options.flash');
-    slider('master', 'options.master');
-    slider('heartbeat', 'options.heartbeat');
-    slider('tinnitus', 'options.tinnitus');
-    toggle('visualCues', 'options.visualCues');
-    toggle('stressGauge', 'options.stressGauge');
-    toggle('symptomGauge', 'options.symptomGauge');
-    toggle('controlsHint', 'options.controlsHint');
-    toggle('view25d', 'options.view25d');
-    toggle('view3d', 'options.view3d');
-    toggle('softGlow', 'options.softGlow');
-    // 언어: 바꾸면 저장하고 다시 불러온다 (주소의 ?lang=은 지운다)
-    const langRow = el('label', 'options__row', box);
-    el('span', '', langRow, this.tx('options.language'));
-    const select = el('select', 'options__select', langRow);
-    for (const [code, name] of [['ko', '한국어'], ['en', 'English']] as const) {
-      const opt = el('option', '', select, name);
-      opt.value = code;
-      opt.selected = s.lang === code;
-    }
-    select.addEventListener('change', () => {
-      s.lang = select.value === 'en' ? 'en' : 'ko';
-      this.onSettings(s);
-      const url = new URL(location.href);
-      url.searchParams.delete('lang');
-      location.replace(url.toString());
-    });
-    el('p', 'options__warn', box, this.tx('screen.photosensitive'));
-    el('p', 'options__close', box, this.tx('options.close'));
   }
 }
 

@@ -1,0 +1,31 @@
+{
+  "deadzone": 0.22,
+  "runAt": 0.96,
+  "menuRepeat": { "firstSec": 0.38, "nextSec": 0.12 },
+  "rumble": { "sweat": { "strong": 0.6, "weak": 0.9 }, "ambush": { "ms": 180, "strong": 0.8, "weak": 0.5 } },
+  "contexts": {
+    "always": { "start": "KeyP" },
+    "call": { "up": "KeyY", "down": "KeyN", "left": "KeyU" },
+    "free": {
+      "a": "KeyF", "b": "KeyG", "x": "KeyE", "y": "Tab",
+      "lb": "KeyQ", "rb": "KeyC", "lt": "KeyX", "rt": "ShiftLeft",
+      "r3": "KeyV", "l3": "ShiftLeft", "back": "KeyM",
+      "left": "#slotPrev", "right": "#slotNext", "up": "#slotUse", "down": "KeyB"
+    },
+    "phone": { "a": "Enter", "x": "Backspace", "b": "Tab", "y": "Tab", "up": "ArrowUp", "down": "ArrowDown" },
+    "map": { "b": "Escape", "back": "KeyM", "y": "KeyZ" },
+    "dialogue": {
+      "x": "Digit1", "y": "Digit2", "b": "Digit3", "a": "Digit4",
+      "rt": "Space", "lt": "Space", "lb": "KeyQ", "rb": "KeyE",
+      "left": "KeyZ", "up": "KeyX", "right": "KeyC", "back": "KeyT"
+    },
+    "speech": { "a": "Space", "lb": "ShiftLeft", "rb": "ShiftLeft" },
+    "work": { "a": "Space", "rt": "Space", "x": "Digit1", "y": "Digit2", "b": "Escape" },
+    "piano": { "left": "KeyA", "up": "KeyS", "right": "KeyD", "x": "KeyF", "y": "KeyG", "b": "KeyH", "a": "KeyJ", "back": "Escape" },
+    "seated": { "x": "Digit1", "y": "Digit2", "b": "Digit3", "a": "KeyF" },
+    "qte": { "a": "Space", "x": "Space" },
+    "list": { "a": "KeyF", "b": "Escape", "up": "ArrowUp", "down": "ArrowDown" },
+    "peek": { "a": "Space", "rt": "Space", "b": "Escape" },
+    "wait": { "a": "KeyF", "b": "Escape" }
+  }
+}

@@ -2,6 +2,9 @@ import { parseKeyTextCsv } from './csv';
 import {
   balanceConfigSchema,
   campaignSchema,
+  creditsSchema,
+  gamepadConfigSchema,
+  titleSceneSchema,
   daySchema,
   dialogueConfigSchema,
   dialoguePoolSchema,
@@ -37,6 +40,9 @@ import {
   tileDefsSchema,
   worldDefSchema,
   type BalanceConfig,
+  type CreditsConfig,
+  type GamepadConfig,
+  type TitleSceneConfig,
   type DayDef,
   type DialogueFileConfig,
   type InputConfig,
@@ -65,6 +71,9 @@ import { generateCity, mergeWorld, type DistrictsConfig } from '../world/CityGen
 
 export interface GameConfig {
   input: InputConfig;
+  gamepad: GamepadConfig;
+  titleScene: TitleSceneConfig;
+  credits: CreditsConfig;
   balance: BalanceConfig;
   items: ItemsConfig;
   chores: ChoresConfig;
@@ -134,6 +143,9 @@ export function parseGameConfig(raw: RawConfig, lang: Lang = 'ko'): GameConfig {
   );
   return {
     input: parseConfig(inputConfigSchema, j('input.json'), 'data/input.json'),
+    gamepad: parseConfig(gamepadConfigSchema, j('gamepad.json'), 'data/gamepad.json'),
+    titleScene: parseConfig(titleSceneSchema, j('title.json'), 'data/title.json'),
+    credits: parseConfig(creditsSchema, j('credits.json'), 'data/credits.json'),
     balance: parseConfig(balanceConfigSchema, j('balance.json'), 'data/balance.json'),
     items: parseConfig(itemsConfigSchema, j('items.json'), 'data/items.json'),
     chores: parseConfig(choresConfigSchema, j('chores.json'), 'data/chores.json'),

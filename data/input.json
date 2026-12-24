@@ -31,6 +31,7 @@
   "decline": ["KeyN"],
   "textInstead": ["KeyU"],
   "pause": ["Escape"],
+  "menu": ["KeyP"],
   "options": ["KeyO"],
   "toggleHints": ["KeyH"],
   "toggleDebug": ["F1"],

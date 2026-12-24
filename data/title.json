@@ -1,0 +1,9 @@
+{
+  "fadeSec": 1.1,
+  "shots": [
+    { "id": "boulevard", "from": [150, 66], "to": [172, 66], "sec": 16, "time": "18:05", "hero": { "at": [163.5, 73.6], "facingDeg": 90, "earphones": true } },
+    { "id": "station", "from": [540, 68], "to": [566, 66], "sec": 16, "time": "20:10", "zoom": 0.9, "hero": { "at": [556.5, 74.5], "facingDeg": 60, "earphones": true } },
+    { "id": "river", "from": [884, 408], "to": [902, 406], "sec": 16, "time": "17:40", "zoom": 0.9, "hero": { "at": [900, 408], "facingDeg": 180 } },
+    { "id": "park", "from": [56, 30], "to": [66, 28], "sec": 15, "time": "08:20", "hero": { "at": [58.2, 30.4], "facingDeg": 80 } }
+  ]
+}

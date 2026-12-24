@@ -760,6 +760,26 @@ export class GameSession {
     this.startDay(this.dayIndex);
   }
 
+  /** 타이틀 장면용: 정한 시각·날씨의 도시에 나를 세워 둔다 (자극·일정 없이) */
+  poseAmbient(minutes: number, rain: boolean, hero: { pos: Vec2; facing: number; earphones: boolean } | null, look: Vec2): void {
+    this.clock = new GameClock(minutes);
+    this.day = { ...this.day, weather: rain ? 'rain' : undefined };
+    this.mode = { kind: 'free' };
+    this.homeLocked = true;
+    const p = this.player;
+    Object.assign(p, { pos: { ...(hero?.pos ?? look) }, facing: hero?.facing ?? 0, moving: false, running: false, earphones: hero?.earphones ?? false });
+    this.viewTarget = { ...look };
+    this.area = this.world.map.areaAt(p.pos.x, p.pos.y);
+  }
+
+  /** 타이틀 장면용: 행인과 버스만 흐른다. 자극·대화·기운은 움직이지 않는다 */
+  stepAmbient(dt: number, look: Vec2): void {
+    this.clock.advance(dt, this.cfg.balance.clock.minutesPerSecond);
+    this.viewTarget = { ...look };
+    this.crowd.setDensity(this.isRush() ? this.cfg.balance.clock.rushCrowdMultiplier : 1);
+    this.crowd.update(dt, this.player.pos, this.cfg.player.radius);
+  }
+
   /** 처음부터 */
   static newGame(cfg: GameConfig): GameSession {
     return new GameSession(cfg);

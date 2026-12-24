@@ -284,20 +284,6 @@ body.is-touch .hotbar {
   display: none !important;
 }
 
-.hint {
-  position: absolute;
-  left: 50%;
-  bottom: 10px;
-  transform: translateX(-50%);
-  padding: 3px 12px;
-  border-radius: 10px;
-  background: rgba(20, 20, 26, 0.55);
-  font-size: 12px;
-  color: var(--ink);
-  opacity: 0.85;
-  white-space: nowrap;
-}
-
 /* ───── 내면 독백: 시야 앞에 떠다니는 생각 ───── */
 .monologue {
   max-width: 340px;
@@ -822,14 +808,17 @@ body.is-touch .hotbar {
 /* ───── 오른쪽 위 게이지: 에너지 → 심리 상태 → 증상 (숫자 없음) ───── */
 .gauges {
   position: absolute;
-  right: 22px;
-  top: 46px;
+  right: 14px;
+  top: 44px;
   display: grid;
-  gap: 6px;
+  gap: 7px;
   justify-items: end;
-  font-size: 11px;
-  color: var(--ink-dim);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+  padding: 9px 10px 10px 14px;
+  border-radius: 12px;
+  /* 밝은 바닥 위에서도 글자가 읽히게 */
+  background: rgba(23, 22, 31, 0.5);
+  font-size: 12px;
+  color: var(--ink);
 }
 
 .gauges__group {
@@ -842,7 +831,7 @@ body.is-touch .hotbar {
   display: flex;
   align-items: center;
   gap: 8px;
-  opacity: 0.45;
+  opacity: 0.6;
   transition: opacity 0.4s;
 }
 
@@ -1043,10 +1032,6 @@ body.is-touch .hotbar {
   overscroll-behavior: contain;
 }
 
-.screen[data-kind='title'] {
-  background: radial-gradient(circle at 50% 40%, #2b2a35 0%, #0d0e12 70%);
-}
-
 .screen[data-kind='night'],
 .screen[data-kind='final'] {
   background: radial-gradient(circle at 50% 30%, rgba(60, 42, 22, 0.95) 0%, rgba(12, 10, 10, 0.97) 80%);
@@ -1106,10 +1091,6 @@ body.is-touch .hotbar {
   color: #f2c94c;
 }
 
-.screen__vacation {
-  color: #b9e3a5;
-}
-
 .screen__leave {
   margin: -8px 0 14px;
   color: #cfd9c4;
@@ -1119,21 +1100,6 @@ body.is-touch .hotbar {
 
 .screen__leave--on {
   color: #b9e3a5;
-}
-
-.screen__cta {
-  margin: 18px 0 6px;
-  font-size: 16px;
-  color: var(--warm);
-}
-
-.screen__menu {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 10px;
-  max-width: 460px;
-  margin: 18px auto 6px;
 }
 
 .screen__btn {
@@ -1184,25 +1150,6 @@ body.is-touch .hotbar {
   background: rgba(255, 209, 102, 0.2);
 }
 
-.screen__btn--vacation {
-  color: #b9e3a5;
-  border-color: rgba(185, 227, 165, 0.32);
-}
-
-.screen__btn--vacation:hover {
-  border-color: #b9e3a5;
-  background: rgba(185, 227, 165, 0.12);
-}
-
-.screen__btn--diff {
-  color: var(--ink-dim);
-  font-size: 13px;
-}
-
-.screen__btn--diff:hover {
-  color: var(--ink);
-}
-
 .screen__btn--leave {
   max-width: 460px;
   margin: -4px auto 14px;
@@ -1219,17 +1166,6 @@ body.is-touch .hotbar {
 .screen__box > .screen__btn--primary {
   max-width: 360px;
   margin: 18px auto 6px;
-}
-
-.screen__hint,
-.screen__warn {
-  font-size: 12px;
-  color: var(--ink-dim);
-  line-height: 1.6;
-}
-
-.screen__warn {
-  margin-top: 28px;
 }
 
 .why .why--down b {
@@ -1487,23 +1423,6 @@ body.is-touch .hotbar {
   text-align: center;
 }
 
-.report {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 14px;
-}
-
-.report th {
-  text-align: left;
-  font-weight: 400;
-  color: var(--ink-dim);
-  padding: 3px 0;
-}
-
-.report td {
-  text-align: right;
-}
-
 .screen h3 {
   margin: 16px 0 6px;
   font-size: 14px;
@@ -1620,45 +1539,6 @@ body.is-touch .hotbar {
   color: var(--ink-dim);
 }
 
-/* ───── 설정 ───── */
-.options {
-  position: fixed;
-  inset: 0;
-  z-index: 30;
-  display: none;
-  align-items: center;
-  justify-content: center;
-  background: rgba(10, 10, 14, 0.7);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.options__box {
-  width: min(420px, 92vw);
-  margin: auto;
-  padding: 20px 24px;
-  border-radius: 16px;
-  background: #1c1c23;
-}
-
-.options__title {
-  margin: 0 0 14px;
-  font-size: 20px;
-}
-
-.options__row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin: 10px 0;
-  font-size: 14px;
-}
-
-.options__warn,
-.options__close {
-  font-size: 12px;
-  color: var(--ink-dim);
-}
 
 .fatal {
   position: fixed;
@@ -1970,32 +1850,25 @@ body.is-touch .screen__keys,
 body.is-touch .phone__hint,
 body.is-touch .shop__hint,
 body.is-touch .dlg__foot,
-body.is-touch .map__hint,
-body.is-touch .options__close {
+body.is-touch .map__hint {
   display: none;
 }
 
 body.is-touch .screen,
-body.is-touch .options,
 body.is-touch .panel,
 body.is-touch .phone__list {
   touch-action: pan-y;
 }
 
-/* 위 가운데 버튼 줄(설정·전체화면)과 오른쪽 아래 버튼 묶음을 피해 둔다 */
+/* 오른쪽 위 버튼 줄(메뉴·전체화면)을 피해 둔다 */
 body.is-touch .screen {
-  padding: max(52px, env(safe-area-inset-top)) calc(min(40vw, 270px) + 12px) 8px max(8px, env(safe-area-inset-left));
+  padding: max(44px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 8px max(8px, env(safe-area-inset-left));
   box-sizing: border-box;
 }
 
 body.is-touch .screen__box {
   max-width: 600px;
   padding: 8px 12px;
-}
-
-body.is-touch .options {
-  padding: 8px calc(min(40vw, 150px) + 12px) 8px 8px;
-  box-sizing: border-box;
 }
 
 /* 알림은 왼쪽 아래(메모 밑)에: 오른쪽 버튼을 가리지 않게 */
@@ -2037,14 +1910,6 @@ body.is-touch .shop__list li {
 
 /* 낮은 화면(가로로 든 휴대폰): HUD를 줄인다 */
 @media (max-height: 520px) {
-  body.is-touch .options__row {
-    margin: 6px 0;
-  }
-
-  body.is-touch .options__box {
-    padding: 12px 16px;
-  }
-
   .map__canvas {
     max-height: 70vh;
   }
@@ -2088,11 +1953,6 @@ body.is-touch .shop__list li {
 
   .screen__box {
     font-size: 13px;
-  }
-
-  .screen__menu {
-    gap: 6px;
-    margin: 10px auto 4px;
   }
 
   .screen__btn {
@@ -2455,8 +2315,7 @@ body.is-touch .shop__list li {
 }
 
 .panel,
-.phone,
-.options__box {
+.phone {
   animation: soft-rise 0.25s cubic-bezier(0.22, 0.8, 0.3, 1) both;
 }
 
@@ -2494,7 +2353,6 @@ body.is-touch .shop__list li {
   .notif,
   .panel,
   .phone,
-  .options__box,
   .call,
   .screen,
   .screen__box {
