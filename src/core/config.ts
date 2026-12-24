@@ -3,7 +3,9 @@ import {
   balanceConfigSchema,
   campaignSchema,
   creditsSchema,
+  audioEventsSchema,
   dressingSchema,
+  musicSchema,
   gamepadConfigSchema,
   titleSceneSchema,
   daySchema,
@@ -42,7 +44,9 @@ import {
   worldDefSchema,
   type BalanceConfig,
   type CreditsConfig,
+  type AudioEventsConfig,
   type DressingConfig,
+  type MusicConfig,
   type GamepadConfig,
   type TitleSceneConfig,
   type DayDef,
@@ -77,6 +81,9 @@ export interface GameConfig {
   titleScene: TitleSceneConfig;
   credits: CreditsConfig;
   dressing: DressingConfig;
+  /** 효과음 표와 게임 이벤트 → 소리 */
+  audioEvents: AudioEventsConfig;
+  music: MusicConfig;
   balance: BalanceConfig;
   items: ItemsConfig;
   chores: ChoresConfig;
@@ -149,6 +156,8 @@ export function parseGameConfig(raw: RawConfig, lang: Lang = 'ko'): GameConfig {
     gamepad: parseConfig(gamepadConfigSchema, j('gamepad.json'), 'data/gamepad.json'),
     titleScene: parseConfig(titleSceneSchema, j('title.json'), 'data/title.json'),
     credits: parseConfig(creditsSchema, j('credits.json'), 'data/credits.json'),
+    audioEvents: parseConfig(audioEventsSchema, j('audio.json'), 'data/audio.json'),
+    music: parseConfig(musicSchema, j('music.json'), 'data/music.json'),
     dressing: parseConfig(dressingSchema, j('dressing.json'), 'data/dressing.json'),
     balance: parseConfig(balanceConfigSchema, j('balance.json'), 'data/balance.json'),
     items: parseConfig(itemsConfigSchema, j('items.json'), 'data/items.json'),

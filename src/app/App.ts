@@ -68,6 +68,8 @@ export class App {
   private pendingFresh = false;
   /** 이번 프레임의 패드 배치 (안내 문구의 버튼 이름도 이걸 따른다) */
   private padCtx: PadContext | null = null;
+  private hadWindow = false;
+  private hadMap = false;
 
   constructor(
     private readonly cfg: GameConfig,
@@ -85,7 +87,7 @@ export class App {
     this.titlePs = new PresentationState(cfg.balance);
     this.renderer = new Renderer(canvas, cfg, this.title.session.world.map);
     this.renderer.resize();
-    this.audio = new AudioDirector(cfg.presentation.audio, cfg.skills.earphones);
+    this.audio = new AudioDirector(cfg.presentation.audio, cfg.skills.earphones, cfg.audioEvents, cfg.music);
 
     this.ui = new GameUI(cfg, settings, saveSettings, this.labeler());
     this.ui.setMinimap(this.renderer.buildMinimap(4));
@@ -121,12 +123,16 @@ export class App {
   get hooks(): object {
     const session = () => this.play?.session ?? null;
     const view3d = () => this.renderer.stats3d();
+    const audio = () => this.audio.stats;
     return {
       get session() {
         return session();
       },
       get view3d() {
         return view3d();
+      },
+      get audio() {
+        return audio();
       },
       title: this.title,
       cfg: this.cfg,
@@ -140,6 +146,7 @@ export class App {
   private connect(): void {
     this.pad.onMenu = (cmd) => void this.nav.command(cmd);
     this.pad.onDisconnect = () => this.autoPause();
+    this.nav.onSound = (id) => this.audio.play(`ui.${id}`);
     this.nav.suspended = () => this.input.capture !== null;
     this.titleMenu.onAction = (a) => void this.onTitle(a);
     this.pauseMenu.onAction = (a) => void this.onPause(a);
@@ -149,7 +156,7 @@ export class App {
     this.ui.onToTitle = () => void this.leaveToTitle();
 
     // 모바일 브라우저는 사용자 조작 안에서만 소리를 켤 수 있다
-    for (const type of ['pointerdown', 'keydown'] as const) window.addEventListener(type, () => this.audio.resume());
+    for (const type of ['pointerdown', 'keydown'] as const) window.addEventListener(type, () => this.audio.resume(), { capture: true });
     window.addEventListener('resize', () => this.renderer.resize());
     window.addEventListener('blur', () => this.autoPause());
     document.addEventListener('visibilitychange', () => document.hidden && this.autoPause());
@@ -336,6 +343,12 @@ export class App {
     const paused = this.paused;
     this.touch?.update({ screen: s ? 'game' : 'title', session: s, menuOpen: paused, mapOpen: this.ui.isMapOpen, focus: s ? this.ui.focusPoints : [] });
 
+    // 창과 지도를 열고 닫는 소리
+    const windows = this.pauseMenu.open || this.options.open;
+    if (windows && !this.hadWindow) this.audio.play('ui.open');
+    this.hadWindow = windows;
+    if (this.ui.isMapOpen !== this.hadMap) this.audio.play('ui.map');
+    this.hadMap = this.ui.isMapOpen;
     if (!this.curtain.moving) this.menuKeys(s);
     if (this.play) this.renderPlay(dt, this.play);
     else this.renderTitle(dt);
@@ -367,7 +380,7 @@ export class App {
     this.titlePs.update(dt, this.title.session, []);
     this.titleMenu.setDim(this.title.dim);
     this.renderer.cinematic = { hero: this.title.heroShown, zoom: this.title.zoom };
-    this.audio.update(this.title.session, this.titlePs, this.settings);
+    this.audio.update(this.title.session, this.titlePs, this.settings, { title: true });
     this.renderer.render(dt, this.title.session, this.titlePs, this.settings);
   }
 
@@ -413,7 +426,7 @@ export class App {
     // 멈춰 있는 동안에는 숨·걸음·파동도 그대로 멈춘다
     const frame = paused ? 0 : dt;
     ps.update(frame, s, fx);
-    this.audio.update(s, ps, this.settings, paused);
+    this.audio.update(s, ps, this.settings, { paused });
     this.renderer.render(frame, s, ps, this.settings);
     ui.update(frame, s, ps, this.renderer.camera);
     this.debug.update(s);

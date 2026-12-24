@@ -180,6 +180,8 @@ export type FxEvent =
   | { type: 'sound'; id: 'doorLock' | 'doorUnlock' | 'knock' | 'doorbell' | 'piano' | 'elevatorDing' | 'chime' | 'sigh' | 'laugh' | 'sizzle' | 'beep' | 'stairs' | 'vibrate' | 'fakeCall'; note?: number }
   | { type: 'toast'; key: string; vars?: Record<string, string | number> }
   | { type: 'rumble' }
+  /** 게임 이벤트 (연출용: 어떤 소리를 낼지는 data/audio.json) */
+  | { type: 'event'; id: string }
   /** 집으로 순간 이동 (화면이 하얗게 번쩍) */
   | { type: 'warp' }
   /** 눈인사로 자연스럽게 지나침 (금빛 펄스) */
@@ -2947,6 +2949,7 @@ export class GameSession {
 
   /** 게임 이벤트: 목표·독백·이벤트 전화로 퍼진다 */
   gameEvent(event: string): void {
+    this.fx.push({ type: 'event', id: event });
     if (this.trackedEvents.has(event)) this.weekEvents[event] = (this.weekEvents[event] ?? 0) + 1;
     for (const m of marksFor(this.cfg.story, event, this.day.id)) {
       const i = this.cfg.story.marks.indexOf(m);

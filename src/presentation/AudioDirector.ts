@@ -1,17 +1,23 @@
-import type { PresentationConfig, SkillsConfig } from '../core/configSchemas';
+import type { AudioEventsConfig, MusicConfig, PresentationConfig, SkillsConfig, SoundBus } from '../core/configSchemas';
 import type { GameSession } from '../gameplay/GameSession';
+import { layerOf } from '../world/World';
+import { AudioFiles } from './audio/files';
+import { Music } from './audio/Music';
+import { pickTrack, soundFor } from './audio/scene';
+import { Sounds } from './audio/Sounds';
 import type { PresentationState } from './PresentationState';
 import type { Settings } from './Settings';
 
 /**
- * Web Audio 노드 그래프 (CLAUDE.md 7 오디오). 사운드 파일이 없는 단계라 오실레이터·노이즈로 임시음을 만든다.
- *   worldBus → lowpass(이어폰) → master : 웅성거림, 발소리, 환경음, 새소리·풀벌레
+ * Web Audio 노드 그래프 (CLAUDE.md 7 오디오). 효과음은 data/audio.json, 음악은 data/music.json의 악보를 합성해 울린다.
+ * 음원 파일이 생기면 두 파일의 file 칸에 적어 바꾼다 (docs/audio.md).
+ *   worldBus → lowpass(이어폰) → master : 웅성거림, 발소리, 환경음, 말소리, 가게 스피커 음악
  *   innerBus → master                  : 심박, 혈류, 이명, 두통 (몸 안의 소리라 이어폰 영향 없음)
  *   alertBus → master                  : 전화 벨·진동 (점프 스케어처럼 크게), 노크, 초인종
- *   musicBus → master                  : 안전지대 음악 (도어락 "철컥" 후 크로스페이드) + 오르골 선율
- *   padBus   → master                  : 마음이 고요할 때만 들리는 배경 화음 (긴장이 오르면 소음에 묻혀 사라진다)
- *   master → 높은 소리 깎기(warmth) → 부드러운 압축 → 출력, 그리고 world·music·pad·alert 일부가 리버브(공간감)로
- * 부드러운 감성 (2026-11-20): 날카로운 사각파 대신 사인·삼각파와 필터, 공간의 울림. 연출의 역할(벨은 놀라게, 심박은 긴장을 따라)은 그대로
+ *   keysBus  → master                  : 건반·차임 (맑은 울림)
+ *   uiBus    → master                  : 메뉴·알림
+ *   scoreBus → 로우패스 → master       : 배경 음악. 긴장이 오르면 묻혀 멀어지고, 이어폰을 끼면 또렷해진다
+ *   master → 높은 소리 깎기(warmth) → 부드러운 압축 → 출력, 그리고 일부가 리버브(공간감)로
  */
 export class AudioDirector {
   private ctx: AudioContext | null = null;
@@ -20,34 +26,44 @@ export class AudioDirector {
   private worldFilter!: BiquadFilterNode;
   private innerBus!: GainNode;
   private alertBus!: GainNode;
-  private musicBus!: GainNode;
-  private padBus!: GainNode;
-  /** 건반·차임: 그대로 크게, 울림을 넉넉히 */
   private keysBus!: GainNode;
+  private uiBus!: GainNode;
+  private scoreBus!: GainNode;
+  private scoreFilter!: BiquadFilterNode;
+  /** 가게 스피커에서 나오는 음악 */
+  private speakerBus!: GainNode;
   private reverbIn!: GainNode;
   private murmurGain!: GainNode;
   private trafficGain!: GainNode;
+  private engineGain!: GainNode;
   private rainGain!: GainNode;
   private tinnitusGain!: GainNode;
   private whineGain!: GainNode;
   private bloodGain!: GainNode;
   private noiseBuffer!: AudioBuffer;
+  private sounds!: Sounds;
+  private music!: Music;
   private nextBeat = 0;
   private bpm = 60;
   private nextRing = 0;
-  private nextChord = 0;
-  private chordIndex = 0;
-  private nextMelody = 0;
-  private nextPad = 0;
-  private padIndex = 0;
   private nextBird = 0;
   private nextCricket = 0;
+  private nextCar = 0;
+  private nextType = 0;
+  private nextBite = 0;
+  private nextVoice = 0;
   private footTimer = 0;
+  private lastTime = 0;
+  /** 지난 프레임의 모습: 달라진 순간에 소리를 낸다 */
+  private was = { mode: '', phone: false, goals: 0, area: '', indoor: false, line: '', myLine: '', perk: '' };
+  private lastSession: GameSession | null = null;
   onBeat: (() => void) | null = null;
 
   constructor(
     private readonly cfg: PresentationConfig['audio'],
     private readonly earphoneCfg: SkillsConfig['earphones'],
+    private readonly events: AudioEventsConfig,
+    private readonly musicCfg: MusicConfig,
   ) {}
 
   /** 브라우저 정책상 사용자 입력 후에만 시작할 수 있다 */
@@ -97,20 +113,26 @@ export class AudioDirector {
     this.alertBus.gain.value = this.cfg.ringGain;
     this.alertBus.connect(this.master);
     this.send(this.alertBus, 0.35);
-    this.musicBus = ctx.createGain();
-    this.musicBus.gain.value = 0;
-    this.musicBus.connect(this.master);
-    this.send(this.musicBus, 1);
     this.keysBus = ctx.createGain();
     this.keysBus.connect(this.master);
     this.send(this.keysBus, 0.8);
-    this.padBus = ctx.createGain();
-    this.padBus.gain.value = 0;
-    const padTone = ctx.createBiquadFilter();
-    padTone.type = 'lowpass';
-    padTone.frequency.value = 1400;
-    this.padBus.connect(padTone).connect(this.master);
-    this.send(padTone, 1);
+    this.uiBus = ctx.createGain();
+    this.uiBus.connect(this.master);
+    this.send(this.uiBus, 0.25);
+    this.scoreFilter = ctx.createBiquadFilter();
+    this.scoreFilter.type = 'lowpass';
+    this.scoreFilter.frequency.value = this.musicCfg.calm.clearHz;
+    this.scoreBus = ctx.createGain();
+    this.scoreBus.gain.value = 0;
+    this.scoreBus.connect(this.scoreFilter).connect(this.master);
+    this.send(this.scoreFilter, this.musicCfg.reverb);
+    // 천장 스피커: 낮은 소리가 빠진 얇은 음색
+    const speaker = ctx.createBiquadFilter();
+    speaker.type = 'highpass';
+    speaker.frequency.value = 180;
+    this.speakerBus = ctx.createGain();
+    this.speakerBus.gain.value = 0;
+    this.speakerBus.connect(speaker).connect(this.worldBus);
 
     const length = ctx.sampleRate * 2;
     this.noiseBuffer = ctx.createBuffer(1, length, ctx.sampleRate);
@@ -132,7 +154,12 @@ export class AudioDirector {
     this.bloodGain = this.loopNoise('lowpass', 120, 1, this.innerBus);
     this.tinnitusGain = this.tone(this.cfg.tinnitusHz, this.innerBus);
     this.whineGain = this.tone(3200, this.innerBus);
+    this.engineGain = this.loopNoise('lowpass', 130, 0.9, this.worldBus);
     this.nextBeat = ctx.currentTime + 0.2;
+    const files = new AudioFiles(ctx);
+    const buses: Record<SoundBus, AudioNode> = { ui: this.uiBus, world: this.worldBus, alert: this.alertBus, inner: this.innerBus, keys: this.keysBus };
+    this.sounds = new Sounds(ctx, this.events.sounds, buses, this.noiseBuffer, files);
+    this.music = new Music(ctx, this.musicCfg, { score: this.scoreBus, diegetic: this.speakerBus }, files);
   }
 
   /** 리버브로 보내는 몫 */
@@ -187,21 +214,38 @@ export class AudioDirector {
     return g;
   }
 
-  /** paused: 일시정지·설정 창이 떠 있다 (바깥 소리가 문 너머처럼 멀어진다) */
-  update(s: GameSession, ps: PresentationState, st: Settings, paused = false): void {
+  /** 지금 곡과 최근 효과음 (디버그·자동화 테스트) */
+  get stats(): { track: string | null; recent: readonly string[] } {
+    return { track: this.ctx ? this.music.playing : null, recent: this.ctx ? this.sounds.recent : [] };
+  }
+
+  /** 효과음 하나 (메뉴·연출 쪽에서 바로 부를 때) */
+  play(id: string): void {
+    if (this.ctx?.state === 'running') this.sounds.play(id);
+  }
+
+  /** title: 타이틀 뒤의 도시, paused: 일시정지·설정 창이 떠 있다 (바깥 소리가 문 너머처럼 멀어진다) */
+  update(s: GameSession, ps: PresentationState, st: Settings, o: { title?: boolean; paused?: boolean } = {}): void {
     const c = this.cfg;
+    const { title = false, paused = false } = o;
     // 심박 속도는 긴장(게이지)을 따른다. 기운이 바닥(Critical)일 때만 조금 더 빨라진다
     this.bpm = c.heartbeatMinBpm + (c.heartbeatMaxBpm - c.heartbeatMinBpm) * Math.min(1, ps.stress * 0.9 + ps.critical * 0.25);
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
     const now = ctx.currentTime;
-    const muted = s.mode.kind === 'night' || s.mode.kind === 'final' || s.mode.kind === 'dayIntro';
-    this.master.gain.setTargetAtTime(st.master * (paused ? 0.35 : 1), now, 0.1);
+    const dt = Math.min(0.1, now - this.lastTime);
+    this.lastTime = now;
+    const mode = s.mode.kind;
+    const muted = !title && (mode === 'night' || mode === 'final' || mode === 'dayIntro');
+    this.master.gain.setTargetAtTime(st.master, now, 0.1);
+    this.alertBus.gain.setTargetAtTime(c.ringGain * st.effects, now, 0.1);
+    this.keysBus.gain.setTargetAtTime(st.effects, now, 0.1);
+    this.uiBus.gain.setTargetAtTime(st.effects, now, 0.1);
 
     // 이어폰: 바깥 소리 로우패스 + 감쇠
-    this.worldFilter.frequency.setTargetAtTime(s.player.earphones ? this.earphoneCfg.lowpassHz : 20000, now, 0.08);
-    const outside = muted || ps.burnoutTime >= 0 ? 0 : (s.player.earphones ? 0.55 : 1) * (1 - ps.sanctuary * 0.85);
-    this.worldBus.gain.setTargetAtTime(outside, now, muted ? 0.6 : 0.12);
+    this.worldFilter.frequency.setTargetAtTime(s.player.earphones && !title ? this.earphoneCfg.lowpassHz : 20000, now, 0.08);
+    const outside = muted || ps.burnoutTime >= 0 ? 0 : title ? 0.4 : (s.player.earphones ? 0.55 : 1) * (1 - ps.sanctuary * 0.85) * (paused ? 0.25 : 1);
+    this.worldBus.gain.setTargetAtTime(outside * st.effects, now, muted ? 0.6 : 0.12);
 
     // 웅성거림: 주변 사람 수 + 지친 정도. 목소리처럼 출렁인다
     const p = s.player.pos;
@@ -213,11 +257,16 @@ export class AudioDirector {
     this.murmurGain.gain.setTargetAtTime(murmur, now, 0.2);
     const outdoor = s.area?.kind === 'outdoor';
     this.trafficGain.gain.setTargetAtTime(outdoor ? 0.22 : 0.04, now, 0.5);
+    // 버스 엔진: 가까울수록
+    let engine = mode === 'bus' && s.mode.kind === 'bus' && s.mode.phase === 'riding' ? 0.5 : 0;
+    if (outdoor) for (const b of s.busesOnRoad()) engine = Math.max(engine, 0.7 * Math.max(0, 1 - Math.hypot(b.x - p.x, b.y - p.y) / 16));
+    this.engineGain.gain.setTargetAtTime(engine, now, 0.3);
     // 빗소리: 바깥이면 크게, 실내에선 창밖으로 작게
     this.rainGain.gain.setTargetAtTime(s.raining ? c.rainGain * (outdoor ? 1 : 0.25) : 0, now, 0.8);
 
     // 몸 안의 소리
     const inner = ps.burnoutTime >= 0 ? 0.4 : 1;
+    this.innerBus.gain.setTargetAtTime(paused ? 0.2 : 1, now, 0.1);
     this.tinnitusGain.gain.setTargetAtTime(ps.critical * ps.critical * c.tinnitusGain * st.tinnitus * inner, now, 0.3);
     this.whineGain.gain.setTargetAtTime(ps.migraine * c.migraineWhineGain * st.tinnitus, now, 0.4);
     const bloodPulse = 0.6 + 0.4 * Math.sin(ps.time * (this.bpm / 60) * Math.PI * 2);
@@ -226,274 +275,172 @@ export class AudioDirector {
     // 심박
     const beatGain = c.heartbeatGain * st.heartbeat * Math.min(1, ps.stress * 0.8 + ps.critical * 0.6) * (1 - ps.sanctuary * 0.8);
     while (this.nextBeat < now + 0.15) {
-      if (beatGain > 0.03 && !muted) {
-        this.thump(this.nextBeat, beatGain);
-        this.thump(this.nextBeat + 0.2, beatGain * 0.6);
-        const delay = Math.max(0, (this.nextBeat - now) * 1000);
-        setTimeout(() => this.onBeat?.(), delay);
+      if (beatGain > 0.03 && !muted && !paused && !title) {
+        const delay = Math.max(0, this.nextBeat - now);
+        this.sounds.play('heart', { gain: beatGain, delay });
+        this.sounds.play('heart', { gain: beatGain * 0.6, delay: delay + 0.2 });
+        setTimeout(() => this.onBeat?.(), delay * 1000);
       }
       this.nextBeat += 60 / this.bpm;
     }
     if (this.nextBeat < now) this.nextBeat = now + 0.05;
 
+    this.updateMusic(s, ps, st, title, paused, now);
+    if (title || paused) {
+      this.lastSession = title ? null : s;
+      if (!title) this.remember(s);
+      return;
+    }
+
     // 전화 벨 (울리는 동안 반복, 크게)
     if (s.phone.ringing && now >= this.nextRing) {
       this.nextRing = now + 2.2;
-      this.ring(now);
-      this.buzz(now, 0.8);
+      this.sounds.play('ring');
+      this.sounds.play('vibrate', { gain: 1.1 });
     }
-    for (const id of ps.ambushes) {
-      if (id === 'textMessage' || id === 'workPing') this.ping(now);
-      else if (id === 'shoulderTap' || id === 'personalSpace') this.thud(now);
+    for (const id of ps.ambushes) this.react(`ambush:${id}`);
+    for (const e of ps.sounds) {
+      if (e.id === 'piano') this.pianoKey(e.note ?? 0);
+      else this.sounds.play(e.id);
     }
-    for (const e of ps.sounds) this.sfx(e.id, now, e.note);
+    // 한 프레임에 같은 소리는 한 번만
+    const heard = new Set<string>();
+    for (const id of ps.events) {
+      const sound = soundFor(this.events.on, id);
+      if (sound && !heard.has(sound)) {
+        heard.add(sound);
+        this.sounds.play(sound);
+      }
+    }
+    if (s !== this.lastSession) {
+      this.lastSession = s;
+      this.remember(s);
+    }
+    this.changes(s, now);
+    this.remember(s);
+    this.ambience(s, ps, outdoor && !muted, crowdNear, now);
 
-    // 안전지대 음악: 2초 크로스페이드, 화음 위로 오르골 선율
-    this.musicBus.gain.setTargetAtTime(ps.sanctuary * c.sanctuaryMusicGain, now, c.crossfadeSec / 3);
-    if (ps.sanctuary > 0.05 && now >= this.nextChord) this.chord(now);
-    if (ps.sanctuary > 0.3 && now >= this.nextMelody) this.melody(now);
+    // 내 발소리 (이어폰이면 작게). 밟는 바닥마다 다르다
+    this.footTimer -= dt;
+    if (s.player.moving && this.footTimer <= 0 && !muted && mode === 'free' && !s.player.biking) {
+      this.footTimer = s.player.running ? 0.28 : 0.42;
+      const tile = s.world.map.def(Math.floor(p.x), Math.floor(p.y)).id;
+      this.sounds.play(this.events.steps[tile] ?? this.events.steps['default']!, { gain: (s.player.earphones ? 0.35 : 1) * (s.player.running ? 1.3 : 1) });
+    }
+  }
 
-    // 마음의 배경 화음: 고요할수록 들리고, 긴장·지침이 오르면 소음에 묻혀 사라진다 (집에서는 안전지대 음악이 대신)
-    const calm = muted ? 0 : Math.max(0, 1 - ps.stress * 1.6) * (1 - ps.danger) * (1 - ps.critical) * (1 - ps.sanctuary) * (ps.burnoutTime >= 0 ? 0 : 1);
-    this.padBus.gain.setTargetAtTime(calm * c.soft.padGain, now, 1.2);
-    if (calm > 0.05 && now >= this.nextPad) this.pad(now, s.clock.minutes);
+  /** 음악: 장면에 맞는 곡. 긴장하면 묻히고, 가게 음악은 반대로 귀에 박힌다 */
+  private updateMusic(s: GameSession, ps: PresentationState, st: Settings, title: boolean, paused: boolean, now: number): void {
+    const screen = title ? 'title' : ps.burnoutTime >= 0 ? 'burnout' : s.mode.kind;
+    const area = s.area;
+    const track = pickTrack(this.musicCfg.scenes, { screen, sanctuary: s.sanctuary, kind: area?.kind, layer: layerOf(s.world, s.player.pos), area: area?.id, minutes: s.clock.minutes });
+    this.music.update(track, s.sanctuary && ps.sanctuaryWave > 0);
+    const m = this.musicCfg.calm;
+    const still = title || screen === 'night' || screen === 'final' || screen === 'dayIntro';
+    const tense = still ? 0 : Math.min(1, ps.stress * 0.85 + ps.danger * 0.25 + ps.critical * 0.6);
+    const ringing = !still && s.phone.ringing ? 0.35 : 1;
+    const ear = !still && s.player.earphones ? m.earphones : 1;
+    const level = this.musicCfg.volume * st.music * ringing * (paused ? 0.45 : 1);
+    this.scoreBus.gain.setTargetAtTime(level * (1 - tense * m.stressCut) * ear, now, 0.4);
+    this.scoreFilter.frequency.setTargetAtTime(m.clearHz * (m.buriedHz / m.clearHz) ** (paused ? Math.max(0.55, tense) : tense), now, 0.4);
+    this.speakerBus.gain.setTargetAtTime(level * (1 + tense * m.diegeticStress), now, 0.4);
+  }
 
-    // 바깥의 작은 생명: 낮엔 새소리, 밤엔 풀벌레 (사람이 적을 때만 들린다)
+  private react(event: string): void {
+    const sound = soundFor(this.events.on, event);
+    if (sound) this.sounds.play(sound);
+  }
+
+  private remember(s: GameSession): void {
+    const w = this.was;
+    w.mode = s.mode.kind;
+    w.phone = s.phoneOpen;
+    w.goals = s.objectives.list.filter((o) => o.done).length;
+    w.area = s.area?.id ?? '';
+    w.indoor = !!s.area && s.area.kind !== 'outdoor';
+    w.line = s.mode.kind === 'dialogue' ? s.mode.battle.currentLine.text : '';
+    w.myLine = s.mode.kind === 'dialogue' ? `${s.mode.myLine ?? ''}${s.mode.myLine && s.mode.myLineTime < 0.05 ? '!' : ''}` : '';
+    w.perk = s.mode.kind === 'night' ? (s.mode.perkChosen ?? '') : '';
+  }
+
+  /** 상태가 바뀐 순간의 소리: 화면이 이미 보여 주는 것을 귀로도 알려 준다 */
+  private changes(s: GameSession, now: number): void {
+    const w = this.was;
+    const mode = s.mode;
+    const play = (id: string, gain = 1) => this.sounds.play(id, { gain });
+    if (s.phoneOpen !== w.phone) play(s.phoneOpen ? 'ui.phoneOpen' : 'ui.phoneClose');
+    if (s.objectives.list.filter((o) => o.done).length > w.goals) play('goal');
+    if (mode.kind !== w.mode) {
+      if (mode.kind === 'dialogue') play('talkStart', mode.npc.type === 'ally' ? 0.4 : 1);
+      else if (mode.kind === 'night') play('dayEnd');
+      else if (mode.kind === 'burnout') play('collapse');
+      else if (mode.kind === 'shop') play('ui.open');
+    }
+    if (mode.kind === 'night' && mode.perkChosen && mode.perkChosen !== w.perk) play('perk');
+    // 문을 지나는 순간
+    const area = s.area;
+    if (area && area.id !== w.area && w.area && mode.kind === 'free') {
+      const indoor = area.kind !== 'outdoor';
+      if (indoor !== w.indoor) {
+        play('door');
+        if (indoor && this.events.shopBell.includes(area.id)) play('shopBell');
+      }
+    }
+    if (mode.kind === 'dialogue') this.talk(mode, now);
+    if (mode.kind === 'work' && mode.idle < 0.2 && now >= this.nextType) {
+      play('typing');
+      this.nextType = now + 0.24 + Math.random() * 0.4;
+    }
+    const item = s.itemBreak;
+    if (item && !item.paused && now >= this.nextBite) {
+      const sound = this.events.items[item.id] ?? this.events.items['default'];
+      if (sound) play(sound);
+      this.nextBite = now + 1.1 + Math.random() * 0.5;
+    }
+  }
+
+  /** 말소리: 뜻 없는 음절이 사람마다 다른 높이로 */
+  private talk(mode: Extract<GameSession['mode'], { kind: 'dialogue' }>, now: number): void {
+    const b = mode.battle;
+    if (mode.myLine && mode.myLineTime < 0.05 && !this.was.myLine.endsWith('!')) this.sounds.play('voiceMine');
+    if (b.ended || b.lineProgress >= 1 || now < this.nextVoice) return;
+    const v = this.events.voice;
+    this.nextVoice = now + v.everySec * (0.8 + Math.random() * 0.5);
+    if (Math.random() > v.chance) return;
+    let h = 7;
+    for (const ch of mode.npc.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    this.sounds.play('voice', { rate: v.low + (v.high - v.low) * ((h % 100) / 100) });
+  }
+
+  /** 바깥의 작은 소리: 지나가는 차, 낮의 새, 밤의 풀벌레 (사람이 적을 때만 들린다) */
+  private ambience(s: GameSession, ps: PresentationState, outdoor: boolean, crowdNear: number, now: number): void {
+    if (!outdoor) return;
+    const car = this.events.carPass;
+    if (s.area?.stimulus?.id === car.stimulus && now >= this.nextCar) {
+      if (this.nextCar > 0) this.sounds.play('carPass', { gain: 0.6 + Math.random() * 0.6 });
+      this.nextCar = now + car.everySec[0] + Math.random() * (car.everySec[1] - car.everySec[0]);
+    }
     const minutes = s.clock.minutes;
-    const quietOut = outdoor && !muted && !s.raining && crowdNear < 3;
-    if (quietOut && minutes > 6 * 60 && minutes < 18 * 60 + 30 && now >= this.nextBird) {
-      this.bird(now, c.soft.birdsGain * (0.6 + 0.4 * calm));
+    if (s.raining || crowdNear >= 3) return;
+    const calm = Math.max(0, 1 - ps.stress * 1.6);
+    if (minutes > 6 * 60 && minutes < 18 * 60 + 30 && now >= this.nextBird) {
+      this.sounds.play('bird', { gain: 0.6 + 0.4 * calm, rate: 0.85 + Math.random() * 0.4 });
       this.nextBird = now + 2.5 + Math.random() * 5;
     }
-    if (quietOut && (minutes >= 19 * 60 + 30 || minutes < 5 * 60) && now >= this.nextCricket) {
-      this.cricket(now, c.soft.cricketsGain);
+    if ((minutes >= 19 * 60 + 30 || minutes < 5 * 60) && now >= this.nextCricket) {
+      this.sounds.play('cricket');
       this.nextCricket = now + 0.9 + Math.random() * 1.4;
     }
-
-    // 내 발소리 (이어폰이면 작게)
-    this.footTimer -= 1 / 60;
-    if (s.player.moving && this.footTimer <= 0 && !muted) {
-      this.footTimer = s.player.running ? 0.28 : 0.42;
-      this.step(now, c.footstepGain * (s.player.earphones ? 0.3 : 1) * 0.4);
-    }
   }
 
-  private env(at: number, peak: number, attack: number, decay: number): GainNode {
-    const g = this.ctx!.createGain();
-    g.gain.setValueAtTime(0.0001, at);
-    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), at + attack);
-    g.gain.exponentialRampToValueAtTime(0.0001, at + attack + decay);
-    return g;
-  }
-
-  private osc(type: OscillatorType, freq: number, at: number, dur: number, gain: GainNode, out: AudioNode): OscillatorNode {
-    const o = this.ctx!.createOscillator();
-    o.type = type;
-    o.frequency.setValueAtTime(freq, at);
-    o.connect(gain).connect(out);
-    o.start(at);
-    o.stop(at + dur + 0.05);
-    return o;
-  }
-
-  /** 둥글게 깎은 소리: 오실레이터 → 로우패스 → 엔벨로프 */
-  private softOsc(type: OscillatorType, freq: number, at: number, dur: number, gain: GainNode, out: AudioNode, cutoff: number): OscillatorNode {
-    const ctx = this.ctx!;
-    const o = ctx.createOscillator();
-    o.type = type;
-    o.frequency.setValueAtTime(freq, at);
-    const f = ctx.createBiquadFilter();
-    f.type = 'lowpass';
-    f.frequency.value = cutoff;
-    o.connect(f).connect(gain).connect(out);
-    o.start(at);
-    o.stop(at + dur + 0.05);
-    return o;
-  }
-
-  private thump(at: number, gain: number): void {
-    // 둥근 심박: 낮고 짧게 (부드럽지만 또렷이)
-    const o = this.softOsc('sine', 64, at, 0.22, this.env(at, gain, 0.02, 0.18), this.innerBus, 220);
-    o.frequency.exponentialRampToValueAtTime(36, at + 0.16);
-  }
-
-  private ring(at: number): void {
-    // 벨: 여전히 크고 갑작스럽지만(놀람은 연출의 몫) 날카로운 사각파 대신 둥근 삼각파
-    for (let i = 0; i < 8; i++) {
-      const t = at + i * 0.09;
-      this.softOsc('triangle', i % 2 === 0 ? 1320 : 990, t, 0.08, this.env(t, 0.5, 0.004, 0.07), this.alertBus, 5200);
-    }
-  }
-
-  private buzz(at: number, dur: number): void {
-    const g = this.env(at, 0.45, 0.01, dur);
-    this.softOsc('sawtooth', 150, at, dur, g, this.alertBus, 900);
-  }
-
-  private ping(at: number): void {
-    // 메시지: 맑은 두 음 (실로폰처럼)
-    this.osc('sine', 1568, at, 0.25, this.env(at, 0.3, 0.004, 0.22), this.alertBus);
-    this.osc('sine', 2093, at + 0.11, 0.35, this.env(at + 0.11, 0.26, 0.004, 0.3), this.alertBus);
-  }
-
-  private thud(at: number): void {
-    const o = this.softOsc('triangle', 170, at, 0.16, this.env(at, 0.45, 0.006, 0.13), this.alertBus, 700);
-    o.frequency.exponentialRampToValueAtTime(60, at + 0.12);
-  }
-
-  private step(at: number, gain: number): void {
-    if (gain <= 0.001) return;
-    const ctx = this.ctx!;
-    const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    const f = ctx.createBiquadFilter();
-    f.type = 'bandpass';
-    f.frequency.value = 200 + Math.random() * 90;
-    f.Q.value = 1.4;
-    src.connect(f).connect(this.env(at, gain, 0.008, 0.06)).connect(this.worldBus);
-    src.start(at, Math.random() * 1.5, 0.1);
-  }
-
-  private chord(at: number): void {
-    // 느린 따뜻한 화음 (Cmaj7 → Am7 → Fmaj7 → G6). 살짝 어긋난 두 겹이라 숨 쉬듯 일렁인다
-    const chords = [
-      [261.6, 329.6, 392, 493.9],
-      [220, 261.6, 329.6, 392],
-      [174.6, 220, 261.6, 329.6],
-      [196, 246.9, 293.7, 329.6],
-    ];
-    const notes = chords[this.chordIndex++ % chords.length]!;
-    for (const [i, f] of notes.entries()) {
-      const t = at + i * 0.08;
-      this.osc('sine', f, t, 4, this.env(t, 0.14, 0.8, 3.2), this.musicBus);
-      this.softOsc('triangle', f * 1.003, t, 4, this.env(t, 0.06, 1.0, 3.0), this.musicBus, 1800);
-    }
-    this.nextChord = at + 3.6;
-  }
-
-  /** 집의 오르골: 지금 화음에 맞는 음을 드문드문 */
-  private melody(at: number): void {
-    const scale = [523.3, 587.3, 659.3, 784, 880, 1046.5];
-    const f = scale[Math.floor(Math.random() * scale.length)]!;
-    const g = this.cfg.soft.melodyGain;
-    this.osc('sine', f, at, 1.6, this.env(at, g, 0.004, 1.5), this.musicBus);
-    this.osc('sine', f * 3, at, 0.6, this.env(at, g * 0.18, 0.003, 0.5), this.musicBus);
-    this.nextMelody = at + 0.6 + Math.random() * 1.4;
-  }
-
-  /** 마음의 배경 화음: 긴 숨처럼 차오르고 사그라든다. 저녁에는 한 음 낮게 */
-  private pad(at: number, minutes: number): void {
-    const voicings = [
-      [146.8, 220, 277.2, 329.6],
-      [123.5, 185, 246.9, 293.7],
-      [130.8, 196, 246.9, 329.6],
-      [110, 164.8, 220, 277.2],
-    ];
-    const shift = minutes >= 17 * 60 || minutes < 6 * 60 ? 0.89 : 1;
-    const notes = voicings[this.padIndex++ % voicings.length]!;
-    for (const f of notes) {
-      this.osc('sine', f * shift, at, 7, this.env(at, 0.22, 2.5, 4.5), this.padBus);
-      this.osc('triangle', f * shift * 1.004, at, 7, this.env(at, 0.08, 3, 4), this.padBus);
-    }
-    this.nextPad = at + 6.5;
-  }
-
-  /** 새소리: 짧게 올라가는 휘파람 두세 번 */
-  private bird(at: number, gain: number): void {
-    const base = 2600 + Math.random() * 1400;
-    const n = 2 + Math.floor(Math.random() * 2);
-    for (let i = 0; i < n; i++) {
-      const t = at + i * (0.12 + Math.random() * 0.06);
-      const o = this.osc('sine', base, t, 0.1, this.env(t, gain, 0.01, 0.08), this.worldBus);
-      o.frequency.exponentialRampToValueAtTime(base * (1.15 + Math.random() * 0.2), t + 0.08);
-    }
-  }
-
-  /** 풀벌레: 아주 작은 떨림 세 번 */
-  private cricket(at: number, gain: number): void {
-    for (let i = 0; i < 3; i++) {
-      const t = at + i * 0.07;
-      this.softOsc('sine', 4300, t, 0.05, this.env(t, gain, 0.004, 0.04), this.worldBus, 6000);
-    }
-  }
-
-  private sfx(id: string, at: number, note?: number): void {
-    switch (id) {
-      case 'doorLock':
-        // 철컥 (둥글게)
-        this.thud(at);
-        this.softOsc('triangle', 2200, at + 0.05, 0.04, this.env(at + 0.05, 0.22, 0.002, 0.04), this.alertBus, 3500);
-        this.softOsc('triangle', 1650, at + 0.12, 0.04, this.env(at + 0.12, 0.22, 0.002, 0.04), this.alertBus, 3500);
-        break;
-      case 'doorUnlock':
-        this.softOsc('triangle', 1500, at, 0.04, this.env(at, 0.18, 0.002, 0.04), this.alertBus, 3500);
-        break;
-      case 'knock':
-        for (let i = 0; i < 3; i++) this.thud(at + i * 0.18);
-        break;
-      case 'doorbell':
-        this.osc('sine', 659, at, 0.7, this.env(at, 0.45, 0.01, 0.7), this.alertBus);
-        this.osc('sine', 523, at + 0.5, 1.0, this.env(at + 0.5, 0.45, 0.01, 1.0), this.alertBus);
-        break;
-      case 'elevatorDing':
-        this.osc('sine', 1046, at, 0.9, this.env(at, 0.26, 0.005, 1.0), this.alertBus);
-        break;
-      case 'piano': {
-        const scale = [261.6, 293.7, 329.6, 349.2, 392, 440, 493.9];
-        const n = note ?? 0;
-        const f = (scale[Math.floor(n)] ?? 261.6) * (n % 1 ? 1.06 : 1);
-        this.softOsc('triangle', f, at, 1.6, this.env(at, 0.33, 0.006, 1.5), this.keysBus, 2600);
-        this.osc('sine', f * 2, at, 1.0, this.env(at, 0.07, 0.005, 0.9), this.keysBus);
-        break;
-      }
-      case 'chime':
-        [784, 988, 1175].forEach((f, i) => this.osc('sine', f, at + i * 0.12, 1.0, this.env(at + i * 0.12, 0.18, 0.01, 1.0), this.keysBus));
-        break;
-      case 'sigh': {
-        const ctx = this.ctx!;
-        const src = ctx.createBufferSource();
-        src.buffer = this.noiseBuffer;
-        const f = ctx.createBiquadFilter();
-        f.type = 'lowpass';
-        f.frequency.setValueAtTime(800, at);
-        f.frequency.exponentialRampToValueAtTime(220, at + 1.0);
-        src.connect(f).connect(this.env(at, 0.45, 0.2, 0.9)).connect(this.innerBus);
-        src.start(at, 0, 1.2);
-        break;
-      }
-      case 'laugh':
-        for (let i = 0; i < 6; i++) this.softOsc('triangle', 220 + Math.random() * 160, at + i * 0.11, 0.09, this.env(at + i * 0.11, 0.12, 0.012, 0.08), this.worldBus, 1200);
-        break;
-      case 'sizzle': {
-        const ctx = this.ctx!;
-        const src = ctx.createBufferSource();
-        src.buffer = this.noiseBuffer;
-        const f = ctx.createBiquadFilter();
-        f.type = 'bandpass';
-        f.frequency.value = 2600;
-        f.Q.value = 0.6;
-        src.connect(f).connect(this.env(at, 0.2, 0.03, 0.5)).connect(this.worldBus);
-        src.start(at, Math.random(), 0.6);
-        break;
-      }
-      case 'beep':
-        this.softOsc('triangle', 1800, at, 0.07, this.env(at, 0.11, 0.004, 0.06), this.worldBus, 3000);
-        break;
-      case 'vibrate':
-        this.buzz(at, 0.35);
-        break;
-      case 'fakeCall':
-        this.ring(at);
-        break;
-      case 'stairs':
-        for (let i = 0; i < 6; i++) this.step(at + i * 0.3, 0.35);
-        break;
-      default:
-        break;
-    }
+  /** 집의 건반: 게임이 준 음 자리 (0 = 도, 0.5를 더하면 삐끗한 음) */
+  private pianoKey(note: number): void {
+    const scale = [60, 62, 64, 65, 67, 69, 71];
+    this.music.note((scale[Math.floor(note)] ?? 60) + (note % 1 ? 1 : 0), 0.7, this.keysBus);
   }
 
   dispose(): void {
+    if (this.ctx) this.music.dispose();
     void this.ctx?.close();
     this.ctx = null;
   }

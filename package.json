@@ -11,7 +11,9 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "validate:world": "tsx tools/validate-world.ts",
-    "balance": "tsx tools/balance-week.ts"
+    "balance": "tsx tools/balance-week.ts",
+    "render:music": "tsx tools/render-music.ts",
+    "docs:audio": "tsx tools/audio-doc.ts"
   },
   "license": "UNLICENSED",
   "type": "module",

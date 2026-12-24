@@ -39,6 +39,8 @@ export class PresentationState {
   time = 0;
   readonly ambushes: string[] = [];
   readonly sounds: Extract<FxEvent, { type: 'sound' }>[] = [];
+  /** 이번 프레임의 게임 이벤트와 알림 ('toast:<글 키>') */
+  readonly events: string[] = [];
 
   constructor(private readonly balance: BalanceConfig) {}
 
@@ -46,6 +48,7 @@ export class PresentationState {
     this.time += dt;
     this.ambushes.length = 0;
     this.sounds.length = 0;
+    this.events.length = 0;
     const snap = s.snapshot;
     const tiers = this.balance.battery.tiers;
     const b = snap.battery;
@@ -111,6 +114,8 @@ export class PresentationState {
         this.trauma = 1;
         this.ambushes.push(e.stimulusId);
       } else if (e.type === 'sound') this.sounds.push(e);
+      else if (e.type === 'event') this.events.push(e.id);
+      else if (e.type === 'toast') this.events.push(`toast:${e.key}`);
       else if (e.type === 'warp') this.warp = 1;
       else if (e.type === 'justPass') this.justPassPulse = 1;
     }

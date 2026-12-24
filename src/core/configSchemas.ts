@@ -120,6 +120,128 @@ export const dressingSchema = z.object({
 });
 export type DressingConfig = z.infer<typeof dressingSchema>;
 
+// ───── 소리 (data/audio.json, data/music.json) ─────
+/** ui: 메뉴, world: 바깥(이어폰에 가려짐), alert: 벨·노크, inner: 몸 안, keys: 맑은 울림 */
+export const soundBuses = ['ui', 'world', 'alert', 'inner', 'keys'] as const;
+export type SoundBus = (typeof soundBuses)[number];
+/** 소리 한 겹. freq가 여럿이면 되풀이할 때마다 차례로 */
+const soundLayerSchema = z.object({
+  wave: z.enum(['sine', 'triangle', 'saw', 'noise']),
+  freq: z.union([positive, z.array(positive).min(1)]).optional(),
+  /** 끝날 때의 음높이 (미끄러짐) */
+  to: positive.optional(),
+  at: nonNegative.default(0),
+  sec: positive,
+  attack: positive.default(0.005),
+  gain: positive,
+  lowpass: positive.optional(),
+  lowpassTo: positive.optional(),
+  bandpass: z.tuple([positive, positive]).optional(),
+  repeat: z.number().int().min(1).default(1),
+  every: nonNegative.default(0),
+  /** 울릴 때마다 음높이가 이만큼(비율) 달라진다 */
+  spread: ratio.default(0),
+});
+export type SoundLayer = z.infer<typeof soundLayerSchema>;
+const soundSchema = z.object({
+  about: z.string(),
+  bus: z.enum(soundBuses),
+  /** public/audio/ 아래의 음원 파일. 있으면 합성음 대신 쓴다 */
+  file: z.string().optional(),
+  gain: positive.default(1),
+  /** 이보다 자주 울리지 않는다 */
+  minGapSec: nonNegative.default(0),
+  layers: z.array(soundLayerSchema),
+});
+export type SoundDef = z.infer<typeof soundSchema>;
+export const audioEventsSchema = z.object({
+  /** 바닥 타일 → 발소리 */
+  steps: z.record(z.string(), z.string()),
+  /** 혼자만의 틈에 쓰는 물건 → 되풀이해 들리는 소리 */
+  items: z.record(z.string(), z.string()),
+  /** 말소리: 간격, 사람마다 다른 높이의 범위(Hz), 음절이 울릴 확률 */
+  voice: z.object({ everySec: positive, low: positive, high: positive, chance: ratio }),
+  /** 이 자극이 있는 바깥에서 지나가는 차 소리 */
+  carPass: z.object({ stimulus: z.string(), everySec: z.tuple([positive, positive]) }),
+  /** 문 위에 종이 달린 가게 */
+  shopBell: z.array(z.string()),
+  /** 게임 이벤트(뒤의 *는 아무거나) → 소리. 먼저 맞는 것 하나, null이면 조용히 */
+  on: z.array(z.tuple([z.string(), z.string().nullable()])),
+  sounds: z.record(z.string(), soundSchema),
+});
+export type AudioEventsConfig = z.infer<typeof audioEventsSchema>;
+
+const instrument = z.enum(['felt', 'ep', 'pluck', 'musicbox', 'mallet', 'bass', 'pad', 'flute', 'kick', 'brush', 'hat', 'shaker', 'rim', 'clap', 'ride']);
+const musicLayerSchema = z
+  .object({
+    inst: instrument,
+    gain: positive,
+    pan: z.number().min(-1).max(1).default(0),
+    /** 이 마디부터 이 마디 앞까지만 (0부터) */
+    from: z.number().int().min(0).optional(),
+    to: z.number().int().min(1).optional(),
+    /** 음이 이만큼의 확률로 빠진다 (되풀이해도 똑같지 않게) */
+    loose: ratio.default(0),
+    oct: z.number().int().optional(),
+    /** 음을 이만큼(박) 붙든다 */
+    hold: positive.optional(),
+    shift: z.number().int().optional(),
+    center: z.number().int().optional(),
+    // 연주 방식 (하나만)
+    melody: z.array(z.string()).min(1).optional(),
+    arp: z.string().optional(),
+    comp: z.string().optional(),
+    bass: z.string().optional(),
+    hits: z.string().optional(),
+    pad: z.number().int().optional(),
+  })
+  .refine((l) => [l.melody, l.arp, l.comp, l.bass, l.hits, l.pad].filter((x) => x !== undefined).length === 1, '연주 방식은 하나만 적는다');
+export type MusicLayer = z.infer<typeof musicLayerSchema>;
+const musicTrackSchema = z.object({
+  about: z.string(),
+  bpm: positive,
+  beats: z.number().int().min(2).max(7),
+  swing: ratio.default(0),
+  gain: positive,
+  /** 가게 스피커에서 나오는 음악: 이어폰에 가려지고, 긴장할수록 커진다 */
+  diegetic: z.boolean().default(false),
+  /** public/audio/ 아래의 음원 파일. 있으면 악보 대신 되풀이한다 */
+  file: z.string().optional(),
+  chords: z.string(),
+  layers: z.array(musicLayerSchema).min(1),
+});
+export type MusicTrack = z.infer<typeof musicTrackSchema>;
+const musicSceneSchema = z.object({
+  /** title 또는 게임 모드 */
+  screen: z.array(z.string()).optional(),
+  sanctuary: z.boolean().optional(),
+  kind: z.enum(['outdoor', 'indoor', 'home']).optional(),
+  layer: z.string().optional(),
+  area: z.array(z.string()).optional(),
+  from: hhmm.optional(),
+  to: hhmm.optional(),
+  track: z.string().nullable(),
+});
+export type MusicScene = z.infer<typeof musicSceneSchema>;
+export const musicSchema = z
+  .object({
+    volume: positive,
+    fadeSec: positive,
+    /** 장면이 바뀐 채 이만큼 이어져야 곡을 바꾼다 (문턱을 오갈 때 끊기지 않게) */
+    settleSec: nonNegative,
+    humanize: z.object({ timeSec: nonNegative, vel: ratio }),
+    /** 긴장하면 음악이 묻힌다: 작아지는 몫, 맑을 때·묻혔을 때의 로우패스, 이어폰을 끼면 커지는 배율, 가게 음악은 반대로 커지는 몫 */
+    calm: z.object({ stressCut: ratio, clearHz: positive, buriedHz: positive, earphones: positive, diegeticStress: nonNegative }),
+    reverb: ratio,
+    /** 위에서부터 처음 맞는 것 */
+    scenes: z.array(musicSceneSchema).min(1),
+    tracks: z.record(z.string(), musicTrackSchema),
+  })
+  .superRefine((m, ctx) => {
+    for (const s of m.scenes) if (s.track && !m.tracks[s.track]) ctx.addIssue({ code: 'custom', message: `없는 곡: ${s.track}` });
+  });
+export type MusicConfig = z.infer<typeof musicSchema>;
+
 /** always: 늘, call: 전화가 울리는 동안 겹쳐서, 나머지는 상황마다 하나 */
 export const padContexts = ['always', 'call', 'free', 'phone', 'map', 'dialogue', 'speech', 'work', 'piano', 'seated', 'qte', 'list', 'peek', 'wait'] as const;
 export type PadContext = (typeof padContexts)[number];
@@ -618,24 +740,14 @@ export const presentationConfigSchema = z.object({
     tinnitusHz: positive,
     tinnitusGain: nonNegative,
     ringGain: nonNegative,
-    footstepGain: nonNegative,
     bloodGain: nonNegative,
     migraineWhineGain: nonNegative,
-    sanctuaryMusicGain: nonNegative,
-    crossfadeSec: positive,
-    /**
-     * 부드러운 소리: 공간감(리버브 길이·양), 높은 소리 깎기(warmth: 이 Hz 위를 -warmthDb), 마음이 고요할 때만 들리는 배경 화음(padGain),
-     * 낮의 새소리·밤의 풀벌레(바깥, 사람이 적을 때), 집의 오르골 선율(melodyGain)
-     */
+    /** 부드러운 소리: 공간감(리버브 길이·양), 높은 소리 깎기(warmth: 이 Hz 위를 -warmthDb) */
     soft: z.object({
       reverbSec: positive,
       reverbWet: unit,
       warmthHz: positive,
       warmthDb: z.number().max(0),
-      padGain: nonNegative,
-      birdsGain: nonNegative,
-      cricketsGain: nonNegative,
-      melodyGain: nonNegative,
     }),
   }),
 });

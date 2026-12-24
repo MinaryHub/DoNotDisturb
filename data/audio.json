@@ -1,0 +1,310 @@
+{
+  "steps": {"grass": "stepGrass", "bush": "stepGrass", "floorWood": "stepWood", "plank": "stepWood", "default": "step"},
+  "items": {"default": "eat", "coffee": "sip", "herbalTea": "sip", "book": "page", "fidget": "squeeze", "handCream": "cloth", "flower": "window"},
+  "voice": {"everySec": 0.13, "low": 150, "high": 300, "chance": 0.82},
+  "carPass": {"stimulus": "trafficNoise", "everySec": [2.5, 7]},
+  "shopBell": ["cafe", "bakery", "bookstore", "florist", "convStore", "clothes", "pharmacy"],
+  "on": [
+    ["bought:*", "coin"],
+    ["pet", "cat"],
+    ["bike:ride", "bikeBell"],
+    ["bike:park", "bikePark"],
+    ["bus:board", "busDoor"],
+    ["bus:arrive:*", "busStop"],
+    ["metro:board", "metroBoard"],
+    ["metro:arrive:*", "metroArrive"],
+    ["interact:homeSink", "water"],
+    ["interact:officeSink", "water"],
+    ["interact:restaurantSink", "water"],
+    ["chore:shower", "water"],
+    ["chore:dishes", "water"],
+    ["chore:*", "cloth"],
+    ["interact:drip", "pour"],
+    ["interact:peephole", "peephole"],
+    ["interact:windowView", "window"],
+    ["interact:homeDrawer", "take"],
+    ["interact:homeMemo", "page"],
+    ["interact:homeCalendar", "page"],
+    ["pick:*", "take"],
+    ["quiet:found", "quietFound"],
+    ["favor:done", "chime"],
+    ["stealth:justPass", "nod"],
+    ["nod:*", "nod"],
+    ["warmNod", "nod"],
+    ["dialogue:wrong", "talkWrong"],
+    ["onset:*", "symptom"],
+    ["tier:danger", "tierDown"],
+    ["tier:critical", "tierDown"],
+    ["respawn", "wake"],
+    ["warp:home", "warp"],
+    ["replied:*", "messageSent"],
+    ["avoided:*", null],
+    ["missed:*", "goalMissed"],
+    ["late:*", "goalMissed"],
+    ["rumination", "sigh"],
+    ["toast:payday", "payday"],
+    ["toast:noMoney", "denied"],
+    ["toast:bag.full", "denied"],
+    ["toast:use.none", "denied"],
+    ["toast:use.enoughToday", "denied"],
+    ["toast:shop.soldOut", "denied"],
+    ["toast:interact.bed.notYet", "denied"],
+    ["toast:stealth.cooldown", "denied"],
+    ["toast:why.toast.down", "statDown"],
+    ["toast:why.toast.up", "statUp"],
+    ["toast:ach.toast", "achievement"],
+    ["toast:shop.taken", "take"],
+    ["toast:*", "ui.toast"],
+    ["ambush:textMessage", "message"],
+    ["ambush:workPing", "message"],
+    ["ambush:shoulderTap", "touch"],
+    ["ambush:personalSpace", "touch"]
+  ],
+  "sounds": {
+    "ui.move": {"about": "메뉴 초점 이동", "bus": "ui", "minGapSec": 0.04, "layers": [{"wave": "sine", "freq": 620, "sec": 0.05, "gain": 0.09, "attack": 0.002, "spread": 0.02}]},
+    "ui.confirm": {"about": "메뉴 고르기", "bus": "ui", "layers": [{"wave": "sine", "freq": 659, "sec": 0.12, "gain": 0.12}, {"wave": "sine", "freq": 988, "sec": 0.2, "gain": 0.1, "at": 0.06}]},
+    "ui.back": {"about": "뒤로·창 닫기", "bus": "ui", "minGapSec": 0.12, "layers": [{"wave": "sine", "freq": 587, "sec": 0.1, "gain": 0.1}, {"wave": "sine", "freq": 440, "sec": 0.16, "gain": 0.09, "at": 0.06}]},
+    "ui.adjust": {"about": "설정 값 바꾸기", "bus": "ui", "minGapSec": 0.03, "layers": [{"wave": "triangle", "freq": 880, "sec": 0.04, "gain": 0.07, "lowpass": 3000}]},
+    "ui.open": {"about": "일시정지·설정 창 열기", "bus": "ui", "layers": [{"wave": "noise", "sec": 0.18, "gain": 0.06, "bandpass": [900, 0.8], "attack": 0.05}, {"wave": "sine", "freq": 440, "sec": 0.2, "gain": 0.06}]},
+    "ui.map": {
+      "about": "지도 펼치기·접기",
+      "bus": "ui",
+      "layers": [{"wave": "noise", "sec": 0.16, "gain": 0.13, "bandpass": [2200, 0.7], "attack": 0.03}, {"wave": "noise", "sec": 0.1, "gain": 0.09, "at": 0.12, "bandpass": [1500, 0.8], "attack": 0.02}]
+    },
+    "ui.phoneOpen": {"about": "휴대폰 꺼내기", "bus": "ui", "layers": [{"wave": "sine", "freq": 784, "sec": 0.07, "gain": 0.08}, {"wave": "sine", "freq": 1175, "sec": 0.12, "gain": 0.07, "at": 0.05}]},
+    "ui.phoneClose": {"about": "휴대폰 넣기", "bus": "ui", "layers": [{"wave": "sine", "freq": 1047, "sec": 0.06, "gain": 0.07}, {"wave": "sine", "freq": 698, "sec": 0.1, "gain": 0.06, "at": 0.05}]},
+    "ui.toast": {"about": "알림 글", "bus": "ui", "minGapSec": 0.3, "layers": [{"wave": "sine", "freq": 1319, "sec": 0.12, "gain": 0.035, "attack": 0.01}]},
+    "ring": {"about": "전화 벨 (놀라게, 크게)", "bus": "alert", "layers": [{"wave": "triangle", "freq": [1320, 990], "sec": 0.08, "gain": 0.5, "attack": 0.004, "lowpass": 5200, "repeat": 8, "every": 0.09}]},
+    "vibrate": {"about": "진동", "bus": "alert", "layers": [{"wave": "saw", "freq": 150, "sec": 0.35, "gain": 0.42, "attack": 0.01, "lowpass": 900}]},
+    "message": {
+      "about": "메시지 도착",
+      "bus": "alert",
+      "layers": [{"wave": "sine", "freq": 1568, "sec": 0.24, "gain": 0.3, "attack": 0.004}, {"wave": "sine", "freq": 2093, "sec": 0.32, "gain": 0.26, "at": 0.11, "attack": 0.004}]
+    },
+    "messageSent": {
+      "about": "답장 보냄",
+      "bus": "ui",
+      "layers": [{"wave": "sine", "freq": 880, "sec": 0.08, "gain": 0.09, "to": 1320}, {"wave": "noise", "sec": 0.1, "gain": 0.03, "bandpass": [3000, 0.8], "attack": 0.03}]
+    },
+    "callEnd": {"about": "통화가 끝남·거절", "bus": "ui", "layers": [{"wave": "triangle", "freq": 480, "sec": 0.14, "gain": 0.1, "lowpass": 2000, "repeat": 2, "every": 0.2}]},
+    "touch": {"about": "어깨 톡톡·부딪힘", "bus": "alert", "layers": [{"wave": "triangle", "freq": 170, "sec": 0.14, "gain": 0.45, "to": 60, "attack": 0.006, "lowpass": 700}]},
+    "heart": {"about": "심박 한 번", "bus": "inner", "layers": [{"wave": "sine", "freq": 64, "sec": 0.2, "gain": 1.0, "to": 36, "attack": 0.02, "lowpass": 220}]},
+    "sigh": {"about": "한숨", "bus": "inner", "layers": [{"wave": "noise", "sec": 1.1, "gain": 0.45, "lowpass": 800, "lowpassTo": 220, "attack": 0.2}]},
+    "symptom": {
+      "about": "증상이 올라옴 (홍조·편두통·말더듬·진땀)",
+      "bus": "inner",
+      "layers": [{"wave": "sine", "freq": 196, "sec": 0.9, "gain": 0.14, "to": 174, "attack": 0.15}, {"wave": "sine", "freq": 207, "sec": 0.9, "gain": 0.1, "to": 185, "attack": 0.2}]
+    },
+    "tierDown": {
+      "about": "기운이 한 단계 낮아짐",
+      "bus": "inner",
+      "layers": [{"wave": "sine", "freq": 294, "sec": 0.7, "gain": 0.14, "to": 220, "attack": 0.05}, {"wave": "sine", "freq": 147, "sec": 1.2, "gain": 0.16, "to": 110, "at": 0.1, "attack": 0.1}]
+    },
+    "collapse": {
+      "about": "주저앉음",
+      "bus": "inner",
+      "layers": [{"wave": "sine", "freq": 220, "sec": 1.8, "gain": 0.26, "to": 55, "attack": 0.05, "lowpass": 900}, {"wave": "noise", "sec": 1.6, "gain": 0.2, "lowpass": 700, "lowpassTo": 90, "attack": 0.1}]
+    },
+    "wake": {"about": "집에서 다시 일어남", "bus": "keys", "layers": [{"wave": "sine", "freq": [392, 523, 659], "sec": 1.4, "gain": 0.12, "attack": 0.05, "repeat": 3, "every": 0.22}]},
+    "doorLock": {
+      "about": "도어락 잠금 '철컥'",
+      "bus": "alert",
+      "layers": [
+        {"wave": "triangle", "freq": 170, "sec": 0.14, "gain": 0.42, "to": 60, "attack": 0.004, "lowpass": 700},
+        {"wave": "triangle", "freq": 2200, "sec": 0.04, "gain": 0.22, "at": 0.05, "attack": 0.002, "lowpass": 3500},
+        {"wave": "triangle", "freq": 1650, "sec": 0.05, "gain": 0.22, "at": 0.12, "attack": 0.002, "lowpass": 3500},
+        {"wave": "sine", "freq": [1047, 1319], "sec": 0.16, "gain": 0.06, "at": 0.24, "repeat": 2, "every": 0.1}
+      ]
+    },
+    "doorUnlock": {
+      "about": "도어락 열림",
+      "bus": "alert",
+      "layers": [
+        {"wave": "sine", "freq": [1319, 1047], "sec": 0.12, "gain": 0.06, "repeat": 2, "every": 0.09},
+        {"wave": "triangle", "freq": 1500, "sec": 0.05, "gain": 0.18, "at": 0.2, "attack": 0.002, "lowpass": 3500}
+      ]
+    },
+    "door": {
+      "about": "가게·건물 문을 지남",
+      "bus": "world",
+      "minGapSec": 1.2,
+      "layers": [{"wave": "noise", "sec": 0.32, "gain": 0.12, "bandpass": [380, 0.9], "attack": 0.08}, {"wave": "triangle", "freq": 120, "sec": 0.12, "gain": 0.12, "at": 0.26, "to": 70, "lowpass": 500}]
+    },
+    "shopBell": {
+      "about": "가게 문 위의 종",
+      "bus": "world",
+      "minGapSec": 4,
+      "layers": [
+        {"wave": "sine", "freq": [2093, 1760], "sec": 0.8, "gain": 0.07, "attack": 0.003, "repeat": 2, "every": 0.14},
+        {"wave": "sine", "freq": [5274, 4435], "sec": 0.3, "gain": 0.015, "attack": 0.002, "repeat": 2, "every": 0.14}
+      ]
+    },
+    "knock": {"about": "노크", "bus": "alert", "layers": [{"wave": "triangle", "freq": 170, "sec": 0.14, "gain": 0.45, "to": 60, "attack": 0.004, "lowpass": 800, "repeat": 3, "every": 0.18}]},
+    "doorbell": {
+      "about": "초인종",
+      "bus": "alert",
+      "layers": [{"wave": "sine", "freq": 659, "sec": 0.7, "gain": 0.45, "attack": 0.01}, {"wave": "sine", "freq": 523, "sec": 1.0, "gain": 0.45, "at": 0.5, "attack": 0.01}]
+    },
+    "water": {
+      "about": "세면대·샤워·설거지",
+      "bus": "world",
+      "layers": [
+        {"wave": "noise", "sec": 1.6, "gain": 0.2, "bandpass": [1700, 0.5], "attack": 0.15},
+        {"wave": "sine", "freq": [620, 760, 540, 840], "sec": 0.09, "gain": 0.05, "to": 980, "at": 0.2, "repeat": 8, "every": 0.16, "spread": 0.2}
+      ]
+    },
+    "cloth": {"about": "이불·옷", "bus": "world", "layers": [{"wave": "noise", "sec": 0.35, "gain": 0.14, "bandpass": [1300, 0.5], "attack": 0.12, "repeat": 2, "every": 0.32}]},
+    "peephole": {
+      "about": "외시경 들여다보기",
+      "bus": "world",
+      "layers": [{"wave": "triangle", "freq": 900, "sec": 0.03, "gain": 0.08, "lowpass": 2400}, {"wave": "noise", "sec": 0.2, "gain": 0.05, "bandpass": [700, 0.8], "attack": 0.06}]
+    },
+    "cat": {
+      "about": "고양이 가르랑",
+      "bus": "world",
+      "layers": [{"wave": "triangle", "freq": 26, "sec": 1.6, "gain": 0.5, "attack": 0.3, "lowpass": 260}, {"wave": "sine", "freq": [660, 740], "sec": 0.34, "gain": 0.07, "to": 880, "at": 0.1, "attack": 0.08}]
+    },
+    "window": {"about": "창밖·쉬는 자리에 앉음", "bus": "world", "layers": [{"wave": "noise", "sec": 0.6, "gain": 0.07, "bandpass": [500, 0.6], "attack": 0.25}]},
+    "pour": {
+      "about": "드립 커피 내리기",
+      "bus": "world",
+      "layers": [
+        {"wave": "noise", "sec": 1.3, "gain": 0.09, "bandpass": [2400, 1.2], "attack": 0.3},
+        {"wave": "sine", "freq": [520, 560, 610, 660, 720], "sec": 0.12, "gain": 0.035, "to": 900, "at": 0.2, "repeat": 8, "every": 0.13, "spread": 0.1}
+      ]
+    },
+    "step": {"about": "발소리", "bus": "world", "layers": [{"wave": "noise", "sec": 0.07, "gain": 0.14, "bandpass": [240, 1.4], "attack": 0.008, "spread": 0.2}]},
+    "stepGrass": {"about": "풀밭 발소리", "bus": "world", "layers": [{"wave": "noise", "sec": 0.12, "gain": 0.1, "bandpass": [1500, 0.6], "attack": 0.02, "spread": 0.25}]},
+    "stepWood": {"about": "마루 발소리", "bus": "world", "layers": [{"wave": "triangle", "freq": 150, "sec": 0.07, "gain": 0.1, "to": 90, "attack": 0.004, "lowpass": 600, "spread": 0.12}]},
+    "stairs": {"about": "계단", "bus": "world", "layers": [{"wave": "noise", "sec": 0.08, "gain": 0.32, "bandpass": [260, 1.4], "attack": 0.008, "spread": 0.2, "repeat": 6, "every": 0.3}]},
+    "elevatorDing": {
+      "about": "엘리베이터 도착",
+      "bus": "alert",
+      "layers": [{"wave": "sine", "freq": 1046, "sec": 1.0, "gain": 0.26, "attack": 0.005}, {"wave": "sine", "freq": 1318, "sec": 1.0, "gain": 0.12, "at": 0.12, "attack": 0.005}]
+    },
+    "busDoor": {
+      "about": "버스 문",
+      "bus": "world",
+      "layers": [{"wave": "noise", "sec": 0.5, "gain": 0.22, "bandpass": [1900, 0.6], "attack": 0.02}, {"wave": "sine", "freq": [880, 1109], "sec": 0.16, "gain": 0.09, "at": 0.35, "repeat": 2, "every": 0.18}]
+    },
+    "busStop": {
+      "about": "버스가 설 때 (다음 정류장)",
+      "bus": "world",
+      "layers": [{"wave": "sine", "freq": [784, 988, 1175], "sec": 0.3, "gain": 0.09, "repeat": 3, "every": 0.14}, {"wave": "noise", "sec": 0.9, "gain": 0.12, "at": 0.3, "bandpass": [420, 0.7], "attack": 0.2}]
+    },
+    "metroBoard": {
+      "about": "지하철 문·출발",
+      "bus": "world",
+      "layers": [
+        {"wave": "sine", "freq": [988, 784], "sec": 0.3, "gain": 0.12, "repeat": 2, "every": 0.26},
+        {"wave": "noise", "sec": 2.2, "gain": 0.24, "at": 0.5, "lowpass": 260, "lowpassTo": 700, "attack": 0.9}
+      ]
+    },
+    "metroArrive": {
+      "about": "지하철 도착",
+      "bus": "world",
+      "layers": [
+        {"wave": "noise", "sec": 1.6, "gain": 0.22, "lowpass": 700, "lowpassTo": 180, "attack": 0.2},
+        {"wave": "sine", "freq": [784, 988, 1318], "sec": 0.4, "gain": 0.1, "at": 0.9, "repeat": 3, "every": 0.18}
+      ]
+    },
+    "bikeBell": {
+      "about": "공유 자전거 타기",
+      "bus": "world",
+      "layers": [
+        {"wave": "sine", "freq": [2637, 2637], "sec": 0.5, "gain": 0.09, "attack": 0.002, "repeat": 2, "every": 0.13},
+        {"wave": "sine", "freq": [4186, 4186], "sec": 0.3, "gain": 0.03, "attack": 0.002, "repeat": 2, "every": 0.13}
+      ]
+    },
+    "bikePark": {
+      "about": "자전거 세우기",
+      "bus": "world",
+      "layers": [{"wave": "triangle", "freq": 420, "sec": 0.06, "gain": 0.16, "to": 180, "attack": 0.002, "lowpass": 2200}, {"wave": "sine", "freq": 2637, "sec": 0.2, "gain": 0.03, "at": 0.05}]
+    },
+    "carPass": {"about": "차가 지나감", "bus": "world", "minGapSec": 1, "layers": [{"wave": "noise", "sec": 1.9, "gain": 0.15, "bandpass": [320, 0.6], "attack": 0.8}]},
+    "bird": {
+      "about": "새소리 (낮, 조용한 곳)",
+      "bus": "world",
+      "layers": [{"wave": "sine", "freq": [3100, 3500, 2900], "sec": 0.09, "gain": 0.045, "to": 3900, "attack": 0.01, "repeat": 3, "every": 0.14, "spread": 0.15}]
+    },
+    "cricket": {"about": "풀벌레 (밤, 조용한 곳)", "bus": "world", "layers": [{"wave": "sine", "freq": 4300, "sec": 0.045, "gain": 0.012, "attack": 0.004, "repeat": 3, "every": 0.07}]},
+    "wings": {
+      "about": "비둘기가 날아오름",
+      "bus": "world",
+      "minGapSec": 2,
+      "layers": [{"wave": "noise", "sec": 0.05, "gain": 0.16, "bandpass": [1100, 0.8], "attack": 0.012, "repeat": 7, "every": 0.065, "spread": 0.15}]
+    },
+    "voice": {"about": "말소리 (이름 대신 높낮이로 구별)", "bus": "world", "layers": [{"wave": "triangle", "freq": 1, "sec": 0.075, "gain": 0.12, "attack": 0.012, "lowpass": 1300, "spread": 0.12}]},
+    "voiceMine": {"about": "내 대답", "bus": "world", "layers": [{"wave": "sine", "freq": 330, "sec": 0.09, "gain": 0.09, "attack": 0.014, "lowpass": 1200, "spread": 0.08, "repeat": 2, "every": 0.1}]},
+    "talkStart": {"about": "누가 말을 걸어옴", "bus": "alert", "layers": [{"wave": "sine", "freq": [523, 622], "sec": 0.3, "gain": 0.16, "attack": 0.01, "repeat": 2, "every": 0.12}]},
+    "talkGood": {"about": "맞는 반응", "bus": "keys", "layers": [{"wave": "sine", "freq": [784, 988], "sec": 0.24, "gain": 0.09, "repeat": 2, "every": 0.07}]},
+    "talkWrong": {"about": "어색한 대답", "bus": "inner", "layers": [{"wave": "triangle", "freq": [311, 294], "sec": 0.26, "gain": 0.16, "attack": 0.01, "lowpass": 1400, "repeat": 2, "every": 0.13}]},
+    "parry": {
+      "about": "대화의 틈에서 빠져나옴",
+      "bus": "keys",
+      "layers": [
+        {"wave": "noise", "sec": 0.22, "gain": 0.1, "bandpass": [2600, 0.7], "attack": 0.02},
+        {"wave": "sine", "freq": [659, 880, 1319], "sec": 0.5, "gain": 0.13, "at": 0.03, "repeat": 3, "every": 0.06}
+      ]
+    },
+    "nod": {"about": "말 없이 나눈 눈인사", "bus": "keys", "layers": [{"wave": "sine", "freq": [659, 988], "sec": 0.9, "gain": 0.09, "attack": 0.02, "repeat": 2, "every": 0.16}]},
+    "laugh": {
+      "about": "단체 웃음",
+      "bus": "world",
+      "layers": [{"wave": "triangle", "freq": [240, 300, 350, 280], "sec": 0.09, "gain": 0.12, "attack": 0.012, "lowpass": 1200, "repeat": 6, "every": 0.11, "spread": 0.2}]
+    },
+    "fakeCall": {"about": "가짜 전화", "bus": "alert", "layers": [{"wave": "triangle", "freq": [1320, 990], "sec": 0.08, "gain": 0.4, "attack": 0.004, "lowpass": 5200, "repeat": 8, "every": 0.09}]},
+    "coin": {"about": "값을 치름", "bus": "ui", "layers": [{"wave": "sine", "freq": [1976, 2637], "sec": 0.22, "gain": 0.08, "attack": 0.002, "repeat": 2, "every": 0.07}]},
+    "payday": {"about": "월급", "bus": "keys", "layers": [{"wave": "sine", "freq": [784, 988, 1175, 1568], "sec": 0.5, "gain": 0.11, "repeat": 4, "every": 0.09}]},
+    "denied": {"about": "돈이 모자람·가방이 참·지금은 안 됨", "bus": "ui", "minGapSec": 0.3, "layers": [{"wave": "triangle", "freq": [247, 233], "sec": 0.13, "gain": 0.12, "lowpass": 1200, "repeat": 2, "every": 0.12}]},
+    "take": {
+      "about": "물건을 집음",
+      "bus": "ui",
+      "layers": [{"wave": "triangle", "freq": 520, "sec": 0.06, "gain": 0.12, "to": 780, "lowpass": 2400}, {"wave": "noise", "sec": 0.08, "gain": 0.05, "bandpass": [2400, 0.8]}]
+    },
+    "eat": {"about": "먹고 마심", "bus": "world", "layers": [{"wave": "noise", "sec": 0.07, "gain": 0.12, "bandpass": [1700, 1.0], "attack": 0.01, "repeat": 3, "every": 0.2, "spread": 0.25}]},
+    "sip": {
+      "about": "음료 한 모금",
+      "bus": "world",
+      "layers": [{"wave": "noise", "sec": 0.3, "gain": 0.08, "bandpass": [2800, 1.6], "attack": 0.12}, {"wave": "sine", "freq": 240, "sec": 0.1, "gain": 0.09, "at": 0.34, "to": 160}]
+    },
+    "squeeze": {
+      "about": "말랑이를 주무름",
+      "bus": "world",
+      "layers": [{"wave": "noise", "sec": 0.16, "gain": 0.07, "lowpass": 900, "attack": 0.05, "spread": 0.2}, {"wave": "sine", "freq": 180, "sec": 0.12, "gain": 0.06, "to": 130, "at": 0.05}]
+    },
+    "page": {"about": "책장·쪽지·종이", "bus": "world", "layers": [{"wave": "noise", "sec": 0.2, "gain": 0.12, "bandpass": [3000, 0.6], "attack": 0.06}]},
+    "beep": {"about": "계산대·개찰구", "bus": "world", "layers": [{"wave": "triangle", "freq": 1800, "sec": 0.07, "gain": 0.11, "attack": 0.004, "lowpass": 3000}]},
+    "typing": {"about": "키보드", "bus": "world", "layers": [{"wave": "noise", "sec": 0.018, "gain": 0.12, "bandpass": [2700, 1.0], "attack": 0.002, "spread": 0.25, "repeat": 3, "every": 0.075}]},
+    "sizzle": {"about": "고기 굽기", "bus": "world", "layers": [{"wave": "noise", "sec": 0.6, "gain": 0.2, "bandpass": [2600, 0.6], "attack": 0.03}]},
+    "piano": {"about": "건반 (음은 게임이 정한다)", "bus": "keys", "layers": []},
+    "goal": {
+      "about": "목표를 해냄",
+      "bus": "keys",
+      "layers": [
+        {"wave": "sine", "freq": [587, 740, 880], "sec": 0.7, "gain": 0.13, "repeat": 3, "every": 0.1},
+        {"wave": "triangle", "freq": [1175, 1480, 1760], "sec": 0.4, "gain": 0.03, "repeat": 3, "every": 0.1, "lowpass": 3000}
+      ]
+    },
+    "goalMissed": {"about": "목표를 놓침", "bus": "inner", "layers": [{"wave": "sine", "freq": [392, 330], "sec": 0.5, "gain": 0.14, "attack": 0.02, "repeat": 2, "every": 0.2}]},
+    "chime": {"about": "쉼을 마침·좋은 소식", "bus": "keys", "layers": [{"wave": "sine", "freq": [784, 988, 1175], "sec": 1.0, "gain": 0.16, "attack": 0.01, "repeat": 3, "every": 0.12}]},
+    "statDown": {"about": "생활 지표가 깎임", "bus": "ui", "minGapSec": 0.5, "layers": [{"wave": "triangle", "freq": [330, 277], "sec": 0.2, "gain": 0.1, "lowpass": 1400, "repeat": 2, "every": 0.12}]},
+    "statUp": {"about": "생활 지표가 오름", "bus": "ui", "minGapSec": 0.5, "layers": [{"wave": "sine", "freq": [587, 784], "sec": 0.24, "gain": 0.08, "repeat": 2, "every": 0.09}]},
+    "quietFound": {"about": "조용한 곳을 찾음", "bus": "keys", "layers": [{"wave": "sine", "freq": [523, 659, 784, 1047], "sec": 1.6, "gain": 0.11, "attack": 0.03, "repeat": 4, "every": 0.16}]},
+    "achievement": {
+      "about": "작은 승리",
+      "bus": "keys",
+      "layers": [{"wave": "sine", "freq": [784, 988, 1319, 1568], "sec": 0.9, "gain": 0.12, "repeat": 4, "every": 0.09}, {"wave": "triangle", "freq": 392, "sec": 0.9, "gain": 0.05, "lowpass": 1500}]
+    },
+    "perk": {"about": "내향인의 기술을 고름", "bus": "keys", "layers": [{"wave": "sine", "freq": [440, 554, 659, 880], "sec": 0.9, "gain": 0.11, "repeat": 4, "every": 0.08}]},
+    "warp": {
+      "about": "모두 사라져 버려~",
+      "bus": "keys",
+      "layers": [
+        {"wave": "noise", "sec": 1.4, "gain": 0.1, "bandpass": [1800, 0.5], "attack": 0.5},
+        {"wave": "sine", "freq": [1319, 1175, 988, 784, 659], "sec": 1.2, "gain": 0.08, "attack": 0.05, "repeat": 5, "every": 0.11}
+      ]
+    },
+    "dayEnd": {"about": "하루를 마침", "bus": "keys", "layers": [{"wave": "sine", "freq": [659, 587, 440], "sec": 1.6, "gain": 0.12, "attack": 0.02, "repeat": 3, "every": 0.24}]}
+  }
+}
