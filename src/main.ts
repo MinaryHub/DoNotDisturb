@@ -1,3 +1,4 @@
+import './fonts/fonts.css';
 import './style.css';
 import './menu.css';
 import { App } from './app/App';
@@ -6,6 +7,7 @@ import { browserPlatform } from './app/platform';
 import type { GameConfig } from './core/config';
 import { loadConfig } from './core/loadConfig';
 import { storage } from './core/storage';
+import { loadFonts } from './presentation/font';
 import { loadSettings, saveSettings } from './presentation/Settings';
 import { isTouchDevice } from './presentation/ui/TouchControls';
 import { runSplash } from './presentation/ui/Splash';
@@ -25,9 +27,12 @@ function sessionFlag(key: string, set?: boolean): boolean {
 }
 
 const params = new URLSearchParams(location.search);
+/** 이만큼 기다려도 글꼴이 오지 않으면 시스템 글꼴로 연다 */
+const FONT_WAIT_MS = 5000;
 
 /** 스플래시에서 언어를 고른 뒤 게임을 연다. 지금과 다른 언어를 고르면 그 언어로 다시 불러온다 */
 async function start(): Promise<void> {
+  const fonts = loadFonts(FONT_WAIT_MS);
   const invoke = tauriInvoke();
   const platform = invoke ? await desktopPlatform(invoke) : browserPlatform();
   if (!params.has('nosplash') && !sessionFlag(SPLASH_KEY)) {
@@ -74,6 +79,7 @@ async function start(): Promise<void> {
     document.body.appendChild(pre);
     throw e;
   }
+  await fonts;
   document.title = cfg.text['screen.title'] ?? document.title;
   const app = new App(cfg, settings, platform, document.getElementById('game') as HTMLCanvasElement, params);
   app.start();

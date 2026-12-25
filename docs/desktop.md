@@ -43,9 +43,9 @@ npm run desktop:build   # 설치 파일 → src-tauri/target/release/bundle/
 
 | 운영체제 | 폴더 |
 |---|---|
-| Windows | `%APPDATA%\com.kimserv.donotdisturb` |
-| macOS | `~/Library/Application Support/com.kimserv.donotdisturb` |
-| Linux | `~/.local/share/com.kimserv.donotdisturb` |
+| Windows | `%APPDATA%\com.minary.donotdisturb` |
+| macOS | `~/Library/Application Support/com.minary.donotdisturb` |
+| Linux | `~/.local/share/com.minary.donotdisturb` |
 
 - `save.json` 하나에 진행·설정·난이도가 들어 있다. 바로 전 저장은 `save.json.bak`으로 남고, `save.json`이 깨졌으면 그것을 읽는다.
 - 폴더 이름은 `tauri.conf.json`의 `identifier`다. 출시한 뒤에 바꾸면 기존 저장을 찾지 못한다.

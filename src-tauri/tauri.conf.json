@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Do Not Disturb",
   "version": "../package.json",
-  "identifier": "com.kimserv.donotdisturb",
+  "identifier": "com.minary.donotdisturb",
   "build": {
     "beforeDevCommand": "npm run dev -- --port 5173 --strictPort",
     "devUrl": "http://localhost:5173",
@@ -31,6 +31,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "Minary Studio",
     "category": "Game",
     "shortDescription": "내향인의 심리 스텔스 서바이벌",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],

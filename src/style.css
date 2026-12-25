@@ -6,7 +6,7 @@
   --warm: #ffd166;
   --hot: #e0705a;
   --panel: rgba(22, 21, 27, 0.86);
-  --font: system-ui, 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+  --font: 'Pretendard', system-ui, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
 }
 
 html,

@@ -1,3 +1,4 @@
+import { FONT } from '../font';
 import { t, type GameConfig } from '../../core/config';
 import type { ConsumableDef } from '../../core/configSchemas';
 import type { GameSession, Mode } from '../../gameplay/GameSession';
@@ -1074,7 +1075,7 @@ export class GameUI {
     };
     if (this.mapCity) {
       // 구역 이름을 크게
-      g.font = '700 26px system-ui, "Malgun Gothic", sans-serif';
+      g.font = `700 26px ${FONT}`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       const names = [
@@ -1131,7 +1132,7 @@ export class GameUI {
       g.stroke();
       dot(pt.x, pt.y, '#ff8a5b', 7);
     }
-    g.font = '600 20px system-ui, "Malgun Gothic", sans-serif';
+    g.font = `600 20px ${FONT}`;
     g.textAlign = 'left';
     g.textBaseline = 'top';
     g.fillStyle = 'rgba(20,20,26,0.7)';

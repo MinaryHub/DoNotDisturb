@@ -6,7 +6,7 @@ mod save;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, WebviewWindow};
 
-/// 저장 폴더. 윈도우 %APPDATA%\com.kimserv.donotdisturb, 맥 ~/Library/Application Support/com.kimserv.donotdisturb
+/// 저장 폴더. 윈도우 %APPDATA%\com.minary.donotdisturb, 맥 ~/Library/Application Support/com.minary.donotdisturb
 fn save_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path().app_data_dir().map_err(|e| e.to_string())
 }

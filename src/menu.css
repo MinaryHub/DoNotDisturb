@@ -209,7 +209,7 @@ body.nav-pad * {
 .title__logo h1 {
   margin: 0;
   font-size: clamp(40px, calc(5vw / var(--ui-scale)), 60px);
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1.12;
   letter-spacing: -0.01em;
   text-wrap: balance;

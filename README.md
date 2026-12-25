@@ -65,6 +65,7 @@ src/npc/           지각, NPC 상태 머신, 군중
 src/gameplay/      하루 진행(GameSession), 목표, 독백, 미니게임
 src/presentation/  2D·3D 렌더러, 심리 연출, 오디오(악보·악기·효과음), 메뉴와 UI
 src/debug/         lil-gui 디버그 패널
+src/fonts/         Pretendard 글꼴 (SIL OFL 1.1, public/licenses)
 src-tauri/         데스크톱 앱 뼈대 (Rust: 저장 파일, 전체 화면)
 data/              밸런스·월드·하루 일정·대사·독백·문구 (JSON/CSV)
 tools/             데이터 검사, 밸런스 시뮬레이션, 곡 뽑기

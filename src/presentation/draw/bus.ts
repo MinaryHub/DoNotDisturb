@@ -1,5 +1,6 @@
 // 마을버스 (위에서 본 모습). 도형만으로: 초록 차체, 흰 띠, 지붕 에어컨·환기창, 노선 번호, 앞 유리, 밤에는 전조등.
 
+import { FONT } from '../font';
 import type { BusOnRoad } from '../../gameplay/Bus';
 import { shade } from './people';
 
@@ -94,7 +95,7 @@ export function drawBus(g: CanvasRenderingContext2D, b: BusOnRoad, route: string
   g.translate(x0 + 7.4, 0);
   if (b.dir === -1) g.rotate(Math.PI);
   g.fillStyle = BODY;
-  g.font = '700 0.6px system-ui, sans-serif';
+  g.font = `700 0.6px ${FONT}`;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.fillText(route, 0, 0.03);

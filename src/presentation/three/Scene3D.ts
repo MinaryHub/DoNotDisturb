@@ -1,3 +1,4 @@
+import { FONT } from '../font';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -2131,7 +2132,7 @@ function makeBeacon(): THREE.Group {
 function makeLabel(l: Label3D): THREE.Sprite {
   const c = document.createElement('canvas');
   const g = c.getContext('2d')!;
-  const font = '600 44px system-ui, "Malgun Gothic", sans-serif';
+  const font = `600 44px ${FONT}`;
   g.font = font;
   const w = Math.ceil(g.measureText(l.text).width) + 40;
   c.width = w;

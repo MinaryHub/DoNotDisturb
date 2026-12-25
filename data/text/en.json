@@ -1357,6 +1357,8 @@
   "title.new.lead": "Choose how quickly the world wears you out.",
   "title.new.caution": "Starting over erases the week in progress.",
   "credits.game": "Game",
+  "credits.by": "Made by",
+  "credits.studio": "Minary Studio",
   "credits.made": "How it was made",
   "credits.made.shapes": "Art: every shape is drawn in code, with no image files",
   "credits.made.sound": "Sound and music: synthesized on the spot, with no recordings",

@@ -1,3 +1,4 @@
+import { FONT } from './font';
 import { t } from '../core/config';
 import type { GameConfig } from '../core/config';
 import type { GameSession } from '../gameplay/GameSession';
@@ -723,7 +724,7 @@ export class Renderer {
   private drawLabels(s: GameSession): void {
     const ctx = this.wctx;
     ctx.save();
-    ctx.font = '600 0.55px system-ui, "Malgun Gothic", sans-serif';
+    ctx.font = `600 0.55px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const l of this.cfg.world.labels) {
@@ -915,7 +916,7 @@ export class Renderer {
       ctx.strokeRect(x + 0.05, y + 0.05, w - 0.1, h - 0.1);
       ctx.setLineDash([]);
       if (near > 0.3) {
-        ctx.font = '700 0.42px system-ui, "Malgun Gothic", sans-serif';
+        ctx.font = `700 0.42px ${FONT}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         const tw = ctx.measureText(label).width + 0.3;
@@ -1035,7 +1036,7 @@ export class Renderer {
     if (n.notice > 0.15 && n.type !== 'ally' && n.state !== 'dialogue' && n.state !== 'seated') {
       const full = n.pursuing;
       ctx.save();
-      ctx.font = `700 ${full ? 0.62 : 0.5}px system-ui`;
+      ctx.font = `700 ${full ? 0.62 : 0.5}px ${FONT}`;
       ctx.textAlign = 'center';
       ctx.fillStyle = full ? '#ff8a6a' : `rgba(255, 240, 210, ${0.4 + n.notice * 0.6})`;
       ctx.fillText(full ? '!' : '?', x, y - r - 0.35 + bob);
@@ -1043,7 +1044,7 @@ export class Renderer {
     }
     if (s.justPassTargetId === n.id) {
       ctx.save();
-      ctx.font = '700 0.42px system-ui';
+      ctx.font = `700 0.42px ${FONT}`;
       ctx.textAlign = 'center';
       ctx.fillStyle = '#ffe285';
       ctx.fillText('[G] ✨', x, y - r - 0.95 + Math.sin(ps.time * 8) * 0.06);
@@ -1053,7 +1054,7 @@ export class Renderer {
       const wx = x + Math.sin(ps.time * 1.4 + seed) * 0.16;
       const wy = y - r - 0.85 - ((ps.time * 0.35 + seed) % 0.4);
       ctx.save();
-      ctx.font = '600 0.34px system-ui, "Malgun Gothic", sans-serif';
+      ctx.font = `600 0.34px ${FONT}`;
       ctx.textAlign = 'center';
       ctx.fillStyle = `rgba(255, 224, 196, ${Math.min(0.7, (n.notice - 0.3) * 0.9)})`;
       ctx.fillText(t(this.cfg.text, wKey), wx, wy);
@@ -1560,7 +1561,7 @@ export class Renderer {
     if (n.notice > 0.15 && n.type !== 'ally' && n.state !== 'dialogue' && n.state !== 'seated') {
       const full = n.pursuing;
       ctx.save();
-      ctx.font = `700 ${full ? 0.62 : 0.5}px system-ui`;
+      ctx.font = `700 ${full ? 0.62 : 0.5}px ${FONT}`;
       ctx.textAlign = 'center';
       ctx.fillStyle = full ? '#ff8a6a' : `rgba(255, 240, 210, ${0.4 + n.notice * 0.6})`;
       ctx.fillText(full ? '!' : '?', x, y - H - 0.25);
@@ -2048,7 +2049,7 @@ export class Renderer {
         g.fillRect(x * scale, y * scale, scale, scale);
       }
     }
-    g.font = `600 ${scale * 2.6}px system-ui, "Malgun Gothic", sans-serif`;
+    g.font = `600 ${scale * 2.6}px ${FONT}`;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     for (const l of this.cfg.world.labels) {
